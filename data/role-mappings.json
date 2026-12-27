@@ -1,0 +1,19 @@
+{
+  "ProcurementOfficer": [
+    "SG-Procurement-Officers"
+  ],
+  "FinanceOfficer": [
+        "SG-Finance-Officers"
+    ],
+    "FinanceManager": [
+        "SG-Finance-Managers",
+        "SG-Finance-Officers"
+    ],
+    
+    "Auditor": [
+        "SG-Auditors"
+    ],
+    "ITAdmin": [
+        "SG-IT-Admins"
+    ]
+}
