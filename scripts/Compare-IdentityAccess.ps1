@@ -1,0 +1,114 @@
+#Requires -Version 7.0
+using namespace System.Collections.Generic
+
+<#
+.SYNOPSIS
+    Compare role entitlements with directory memberships, returning one object per HR employee.
+.DESCRIPTION
+    A null expected set means the employee was not evaluated. An empty array
+    means the role explicitly grants no groups. No directory changes are made.
+.PARAMETER DirectoryOnly
+    Optional reference to receive directory-only identities for Exercise 2.4.
+.EXAMPLE
+    $unmatched = $null
+    $results = @(./scripts/Compare-IdentityAccess.ps1 -DirectoryOnly ([ref]$unmatched))
+#>
+[CmdletBinding()]
+param([ref]$DirectoryOnly)
+
+$ErrorActionPreference = 'Stop'
+if ($null -ne $DirectoryOnly) { $DirectoryOnly.Value = $null }
+$data = & (Join-Path $PSScriptRoot 'Import-IdentityData.ps1') -AllowEmptyRoleGroups
+
+# Use the same matching rules for IDs, roles and groups. Reject ambiguous roles.
+$comparer = [StringComparer]::OrdinalIgnoreCase
+$roles = [Dictionary[string, HashSet[string]]]::new($comparer)
+foreach ($entry in $data.RoleMappings.GetEnumerator()) {
+    $name = $entry.Key.Trim()
+    if ($roles.ContainsKey($name)) {
+        throw 'Multiple role mappings resolve to the same role name.'
+    }
+    $groups = [HashSet[string]]::new($comparer)
+    foreach ($group in $entry.Value) {
+        [void]$groups.Add($group.Trim())
+    }
+    $roles.Add($name, $groups)
+}
+
+# One pass over all memberships. Each employee ID points to a set of distinct groups.
+$memberships = [Dictionary[string, HashSet[string]]]::new($comparer)
+foreach ($membership in $data.Memberships) {
+    $id = $membership.EmployeeId.Trim()
+    if (-not $memberships.ContainsKey($id)) {
+        $memberships.Add($id, [HashSet[string]]::new($comparer))
+    }
+    [void]$memberships[$id].Add($membership.GroupName.Trim())
+}
+
+foreach ($employee in $data.Employees) {
+    $id = $employee.EmployeeId.Trim()
+    $role = $employee.JobRole.Trim()
+    $status = $employee.Status.Trim()
+    $actual = [HashSet[string]]::new($comparer)
+    # The importer guarantees unique HR IDs. Consume each ID once, even if skipped.
+    if ($memberships.ContainsKey($id)) {
+        $actual = $memberships[$id]
+        [void]$memberships.Remove($id)
+    }
+
+    $result = [pscustomobject]@{
+        EmployeeId       = $id
+        JobRole          = $role
+        EmploymentStatus = $status
+        ExpectedGroups   = $null
+        ActualGroups     = [string[]]$actual
+        MissingGroups    = $null
+        ExcessGroups     = $null
+        MatchedGroups    = $null
+        Findings         = @()
+        IsCompliant      = $null
+    }`
+
+    # Use ordinal comparisons so invisible extra characters cannot pass as Active.
+    if ($comparer.Equals($status, 'Terminated')) {
+        $result.Findings = @('PENDING_TERMINATION_REVIEW')
+    }
+    elseif (-not $comparer.Equals($status, 'Active')) {
+        $result.Findings = @('INVALID_STATUS')
+    }
+    elseif (-not $roles.ContainsKey($role)) {
+        $result.Findings = @('UNKNOWN_ROLE')
+    }
+    else {
+        $expected = $roles[$role]
+        # Set operations mutate their receiver. Work on copies to keep shared roles intact.
+        $missing = [HashSet[string]]::new($expected, $comparer)
+        $missing.ExceptWith($actual)        # E - A
+        $excess = [HashSet[string]]::new($actual, $comparer)
+        $excess.ExceptWith($expected)       # A - E
+        $matched = [HashSet[string]]::new($expected, $comparer)
+        $matched.IntersectWith($actual)     # E intersection A
+
+        $result.ExpectedGroups = [string[]]$expected
+        $result.MissingGroups = [string[]]$missing
+        $result.ExcessGroups = [string[]]$excess
+        $result.MatchedGroups = [string[]]$matched
+        if ($missing.Count -gt 0) { $result.Findings += 'MISSING_ACCESS' }
+        if ($excess.Count -gt 0) { $result.Findings += 'EXCESS_ACCESS' }
+        $result.IsCompliant = $result.Findings.Count -eq 0
+        if ($result.IsCompliant) { $result.Findings = @('COMPLIANT') }
+    }
+    $result
+}
+
+# Only IDs missing from HR remain. Keep them out of the employee result stream.
+if ($null -ne $DirectoryOnly) {
+    $DirectoryOnly.Value = @(
+        foreach ($entry in $memberships.GetEnumerator()) {
+            [pscustomobject]@{
+                EmployeeId   = $entry.Key
+                ActualGroups = [string[]]$entry.Value
+            }
+        }
+    )
+}

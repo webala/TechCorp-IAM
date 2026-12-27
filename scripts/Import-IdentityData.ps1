@@ -2,6 +2,8 @@
 <#
 .SYNOPSIS
     Load the TechCorp lab data for read-only identity reconciliation.
+.PARAMETER AllowEmptyRoleGroups
+    Accept an explicit [] as a known role with no expected groups.
 .EXAMPLE
     $data = & ./scripts/Import-IdentityData.ps1
     $data.Employees.Count
@@ -9,7 +11,7 @@
     $data.RoleMappings['FinanceManager']
 #>
 [CmdletBinding()]
-param()
+param([switch]$AllowEmptyRoleGroups)
 
 $dataFolder = Join-Path (Split-Path -Parent $PSScriptRoot) 'data'
 
@@ -63,8 +65,11 @@ if ($roleMappings -isnot [System.Collections.IDictionary] -or $roleMappings.psba
     throw 'role-mappings.json must contain a non-empty object.'
 }
 foreach ($entry in $roleMappings.GetEnumerator()) {
-    if ([string]::IsNullOrWhiteSpace($entry.Key) -or $entry.Value -isnot [array] -or $entry.Value.Count -eq 0) {
-        throw 'Each role must have a name and a non-empty array of groups.'
+    if ([string]::IsNullOrWhiteSpace($entry.Key) -or $entry.Value -isnot [array]) {
+        throw 'Each role must have a name and an array of groups.'
+    }
+    if ($entry.Value.Count -eq 0 -and -not $AllowEmptyRoleGroups) {
+        throw 'Each role must have at least one group.'
     }
     foreach ($group in $entry.Value) {
         if ($group -isnot [string] -or [string]::IsNullOrWhiteSpace($group)) {
