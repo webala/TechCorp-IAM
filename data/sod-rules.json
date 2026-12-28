@@ -1,0 +1,52 @@
+[
+  {
+    "RuleId": "SOD-001",
+    "Name": "Procurement and payment approval conflict",
+    "ConflictingGroups": [
+      "SG-Procurement-Officers",
+      "SG-Finance-Officers"
+    ],
+    "Severity": "High",
+    "Description": "An employee must not hold both procurement and payment approval privileges."
+  },
+  {
+    "RuleId": "SOD-002",
+    "Name": "Payment approval and IT administration conflict",
+    "ConflictingGroups": [
+      "SG-Finance-Officers",
+      "SG-IT-Admins"
+    ],
+    "Severity": "Critical",
+    "Description": "An employee must not hold both payment approval and IT administration privileges."
+  },
+  {
+    "RuleId": "SOD-003",
+    "Name": "Auditing and IT administration conflict",
+    "ConflictingGroups": [
+      "SG-Auditors",
+      "SG-IT-Admins"
+    ],
+    "Severity": "Critical",
+    "Description": "An employee must not hold both auditing and IT administration privileges."
+  },
+  {
+    "RuleId": "SOD-004",
+    "Name": "Procurement and finance management conflict",
+    "ConflictingGroups": [
+      "SG-Procurement-Officers",
+      "SG-Finance-Managers"
+    ],
+    "Severity": "Critical",
+    "Description": "An employee must not hold both procurement and high-value payment approval privileges."
+  },
+  {
+    "RuleId": "SOD-005",
+    "Name": "Auditing and payment approval conflict",
+    "ConflictingGroups": [
+      "SG-Auditors",
+      "SG-Finance-Officers"
+    ],
+    "Severity": "High",
+    "Description": "An employee must not hold both auditing and payment approval privileges."
+  }
+]
