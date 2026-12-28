@@ -1,0 +1,76 @@
+# Separation of duties rules
+
+The [SoD policy](../../data/sod-rules.json) defines pairs of directory groups that one identity should never hold together. Each rule separates two responsibilities that need independent oversight. The [access conflict detector](access-conflicts.md) checks observed memberships and returns one `SOD_VIOLATION` per matching rule.
+
+The lab assumes business process owners identify incompatible duties, security reviewers assess their impact and IAM maintainers map those duties to directory groups. The script cannot verify those approvals or determine what a group actually permits.
+
+## Rule catalogue
+
+The [access control matrix](access-control-matrix.md) describes the underlying responsibilities. The rationale below explains the risk behind each configured pair.
+
+| Rule ID | Group A | Group B | Severity | Risk |
+| --- | --- | --- | --- | --- |
+| `SOD-001` | `SG-Procurement-Officers` | `SG-Finance-Officers` | High | The person creating a purchase order could also approve its payment. |
+| `SOD-002` | `SG-Finance-Officers` | `SG-IT-Admins` | Critical | A payment approver could also administer the accounts and roles used in the approval process. |
+| `SOD-003` | `SG-Auditors` | `SG-IT-Admins` | Critical | An administrator could review their own system changes, compromising independent oversight. |
+| `SOD-004` | `SG-Procurement-Officers` | `SG-Finance-Managers` | Critical | The person initiating a purchase could also approve high-value payments. |
+| `SOD-005` | `SG-Auditors` | `SG-Finance-Officers` | High | An auditor could review payments they approved. |
+
+Severity comes directly from the rule. For example, `SOD-004` is Critical even though neither group is in the lab's [privileged group list](../../data/privileged-groups.json). That list serves [identity exception detection](identity-exceptions.md) separately.
+
+## Policy format
+
+The UTF-8 file contains a non-empty JSON array of rule objects. This excerpt shows the first rule.
+
+```json
+[
+  {
+    "RuleId": "SOD-001",
+    "Name": "Procurement and payment approval conflict",
+    "ConflictingGroups": [
+      "SG-Procurement-Officers",
+      "SG-Finance-Officers"
+    ],
+    "Severity": "High",
+    "Description": "An employee must not hold both procurement and payment approval privileges."
+  }
+]
+```
+
+| Required property | Accepted value |
+| --- | --- |
+| `RuleId` | Unique, non-blank string. The catalogue uses the `SOD-001` numbering convention. |
+| `Name` | Non-blank string naming the conflict. |
+| `ConflictingGroups` | Array of exactly two distinct, non-blank group name strings. Each unordered pair must be unique across the policy. |
+| `Severity` | One of `Critical`, `High`, `Medium`, `Low` or `Informational`. |
+| `Description` | Non-blank string explaining which duties must remain separate. |
+
+Property names are case-insensitive. Repeated properties fail validation, including `RuleId` and `ruleid` in the same object. Additional properties are ignored. For example, adding an `Enabled` field set to `false` would leave the rule active.
+
+## Validation and failure behaviour
+
+```mermaid
+flowchart TD
+    File["Read sod-rules.json"] --> Parse{"Readable, valid JSON and non-empty array?"}
+    Parse -->|No| Fail["Stop before emitting findings"]
+    Parse -->|Yes| Fields{"Every rule has valid fields and two distinct groups?"}
+    Fields -->|No| Fail
+    Fields -->|Yes| Unique{"Unique rule IDs and unordered pairs?"}
+    Unique -->|No| Fail
+    Unique -->|Yes| Index["Index rules by group and evaluate memberships"]
+```
+
+`Import-ConflictRules` in [Find-AccessConflicts.ps1](../../scripts/Find-AccessConflicts.ps1) validates the complete policy before processing identities. A missing file, invalid JSON, a trailing comma or a single invalid rule stops the run. Treat an error as a failed assessment, even if the report contains zero rows.
+
+The validator trims surrounding whitespace from IDs, group names and severity values and compares them using `OrdinalIgnoreCase`. It uses a set to detect duplicate IDs and orders the two group names for the pair lookup. A second rule listing `SG-Finance-Officers` followed by `SG-Procurement-Officers` would duplicate `SOD-001`, even with a different ID or severity. Findings preserve the configured group order.
+
+## Reviewing a policy change
+
+1. Confirm the two duties and their current group names with the process and directory owners. A misspelled or renamed group can silently prevent matches.
+2. Propose the change on a branch. Document the business risk, severity decision and expected impact. Retain stable rule IDs so reviewers can trace historical findings.
+3. Check the [detector tests](../../tests/Find-AccessConflicts.Tests.ps1) and run the detector against the proposed policy with synthetic data. The tests use their own fixtures. For each changed pair, check that either group alone produces no match for that rule and both together produce exactly one.
+4. Review added and disappeared findings with the policy owners before approving the pull request. A valid policy can still omit a critical rule. Restrict who can edit the file and review removals and severity reductions carefully.
+
+The current synthetic snapshot produces `SOD-001` for `EMP001` and `SOD-002` for `EMP006`. Each finding requires investigation. Confirm the grants and seek access owner approval before changing entitlements. The detector performs no remediation.
+
+These are static, two-group rules. They cannot establish who approved a particular transaction or detect a conflict that exists only when three groups are held together. A transaction-level control would need evidence such as the purchase order creator and payment approver.

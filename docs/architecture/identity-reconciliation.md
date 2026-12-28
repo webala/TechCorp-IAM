@@ -113,7 +113,7 @@ The lab returns eight HR results. Six employees are eligible for comparison and 
 
 ### How to interpret overlapping findings
 
-For EMP001, reconciliation identifies `SG-Procurement-Officers` as the extra group. The [separation of duties detector](../../scripts/Find-AccessConflicts.ps1) independently flags the combination of procurement and finance access under [SOD-001](../../data/sod-rules.json). Even if a role owner added procurement to the approved mapping, the observed pair would still violate SOD-001. The analyst should review both the role design and the assignment.
+For EMP001, reconciliation identifies `SG-Procurement-Officers` as the extra group. The [access conflict detector](access-conflicts.md) independently flags the combination of procurement and finance access under [SOD-001](sod-rules.md). Even if a role owner added procurement to the approved mapping, the observed pair would still violate SOD-001. The analyst should review both the role design and the assignment.
 
 ## Limitations and security considerations
 
