@@ -8,17 +8,24 @@ using namespace System.Collections.Generic
     A null expected set means the employee was not evaluated. An empty array
     means the role explicitly grants no groups. No directory changes are made.
 .PARAMETER DirectoryOnly
-    Optional reference to receive directory-only identities for Exercise 2.4.
+    Optional reference to receive directory-only identities.
+.PARAMETER SourceText
+    File contents captured by the report for one consistent import.
+.PARAMETER SourceCounts
+    Return validated row counts before membership deduplication.
 .EXAMPLE
     $unmatched = $null
     $results = @(./scripts/Compare-IdentityAccess.ps1 -DirectoryOnly ([ref]$unmatched))
 #>
 [CmdletBinding()]
-param([ref]$DirectoryOnly)
+param([ref]$DirectoryOnly, [hashtable]$SourceText, [ref]$SourceCounts)
 
 $ErrorActionPreference = 'Stop'
 if ($null -ne $DirectoryOnly) { $DirectoryOnly.Value = $null }
-$data = & (Join-Path $PSScriptRoot 'Import-IdentityData.ps1') -AllowEmptyRoleGroups
+$data = & (Join-Path $PSScriptRoot 'Import-IdentityData.ps1') -AllowEmptyRoleGroups -SourceText $SourceText
+if ($null -ne $SourceCounts) {
+    $SourceCounts.Value = @{ EmployeeCount = $data.Employees.Count; MembershipCount = $data.Memberships.Count }
+}
 
 # Use the same matching rules for IDs, roles and groups. Reject ambiguous roles.
 $comparer = [StringComparer]::OrdinalIgnoreCase
@@ -67,7 +74,7 @@ foreach ($employee in $data.Employees) {
         MatchedGroups    = $null
         Findings         = @()
         IsCompliant      = $null
-    }`
+    }
 
     # Use ordinal comparisons so invisible extra characters cannot pass as Active.
     if ($comparer.Equals($status, 'Terminated')) {

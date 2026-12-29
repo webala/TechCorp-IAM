@@ -8,24 +8,30 @@ using namespace System.Text.Json
 .DESCRIPTION
     Validate data/sod-rules.json before evaluating actual group memberships.
     Include all HR and directory-only identities. No access changes are made.
+.PARAMETER Snapshot
+    Reuse a trusted in-process report snapshot instead of calling reconciliation.
+.PARAMETER Completed
+    Signal successful evaluation, including when there are no violations.
 .EXAMPLE
     $conflicts = @(./scripts/Find-AccessConflicts.ps1)
     ConvertTo-Json -InputObject $conflicts -Depth 3
 #>
 [CmdletBinding()]
-param()
+param([pscustomobject]$Snapshot, [ref]$Completed)
 
 $ErrorActionPreference = 'Stop'
+if ($null -ne $Completed) { $Completed.Value = $false }
 $comparer = [StringComparer]::OrdinalIgnoreCase
 
 function Import-ConflictRules {
     param([string]$Path)
 
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+    if ($null -eq $Snapshot -and -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw 'Missing configuration file sod-rules.json.'
     }
     try {
-        $json = Get-Content -LiteralPath $Path -Raw -Encoding utf8
+        $json = if ($null -ne $Snapshot) { $Snapshot.ConflictPolicy }
+                else { Get-Content -LiteralPath $Path -Raw -Encoding utf8 }
         # Strict JSON parsing also lets us detect repeated properties before conversion.
         $document = [JsonDocument]::Parse([string]$json, [JsonDocumentOptions]::new())
     }
@@ -93,6 +99,11 @@ function Import-ConflictRules {
 }
 
 function Get-ObservedIdentity {
+    if ($null -ne $Snapshot) {
+        $Snapshot.Employees
+        $Snapshot.DirectoryOnly
+        return
+    }
     $directoryOnly = $null
     & (Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1') -DirectoryOnly ([ref]$directoryOnly)
     $directoryOnly
@@ -150,3 +161,4 @@ Get-ObservedIdentity | ForEach-Object {
         }
     }
 }
+if ($null -ne $Completed) { $Completed.Value = $true }

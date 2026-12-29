@@ -4,6 +4,8 @@
     Load the TechCorp lab data for read-only identity reconciliation.
 .PARAMETER AllowEmptyRoleGroups
     Accept an explicit [] as a known role with no expected groups.
+.PARAMETER SourceText
+    In-memory file contents captured by the security report. Apply the same validation.
 .EXAMPLE
     $data = & ./scripts/Import-IdentityData.ps1
     $data.Employees.Count
@@ -11,7 +13,7 @@
     $data.RoleMappings['FinanceManager']
 #>
 [CmdletBinding()]
-param([switch]$AllowEmptyRoleGroups)
+param([switch]$AllowEmptyRoleGroups, [hashtable]$SourceText)
 
 $dataFolder = Join-Path (Split-Path -Parent $PSScriptRoot) 'data'
 
@@ -20,7 +22,12 @@ function Import-IdentityCsv {
 
     $path = Join-Path $dataFolder $FileName
     try {
-        $rows = @(Import-Csv -LiteralPath $path -Encoding utf8 -ErrorAction Stop -WarningAction Stop)
+        if ($null -ne $SourceText) {
+            $rows = @(ConvertFrom-Csv -InputObject $SourceText[$FileName] -ErrorAction Stop -WarningAction Stop)
+        }
+        else {
+            $rows = @(Import-Csv -LiteralPath $path -Encoding utf8 -ErrorAction Stop -WarningAction Stop)
+        }
     }
     catch {
         throw "Cannot import $FileName. Check the file and its CSV headers."
@@ -54,7 +61,8 @@ foreach ($employee in $employees) {
 }
 
 try {
-    $json = Get-Content -LiteralPath (Join-Path $dataFolder 'role-mappings.json') -Raw -Encoding utf8 -ErrorAction Stop
+    $json = if ($null -ne $SourceText) { $SourceText['role-mappings.json'] }
+            else { Get-Content -LiteralPath (Join-Path $dataFolder 'role-mappings.json') -Raw -Encoding utf8 -ErrorAction Stop }
     $roleMappings = ConvertFrom-Json -InputObject $json -AsHashtable -NoEnumerate -ErrorAction Stop
 }
 catch {

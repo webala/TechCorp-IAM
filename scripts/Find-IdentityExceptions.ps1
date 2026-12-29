@@ -8,19 +8,24 @@ using namespace System.Collections.Generic
     Uses the reconciliation engine once. Privileged groups are defined in
     data/privileged-groups.json as a non-empty JSON array of group names.
     Orphaned means absent from this HR snapshot. No access changes are made.
+.PARAMETER Snapshot
+    Reuse a trusted in-process report snapshot instead of calling reconciliation.
+.PARAMETER PrivilegedGroups
+    Receive the validated policy set after successful completion.
 .EXAMPLE
     $exceptions = @(./scripts/Find-IdentityExceptions.ps1)
     $exceptions | Group-Object Severity | Select-Object Name, Count
 #>
 [CmdletBinding()]
-param()
+param([pscustomobject]$Snapshot, [ref]$PrivilegedGroups)
 
 $ErrorActionPreference = 'Stop'
 
 # Validate the policy before reporting so missing configuration cannot lower severity.
 $policyPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'data/privileged-groups.json'
 try {
-    $json = Get-Content -LiteralPath $policyPath -Raw -Encoding utf8
+    $json = if ($null -ne $Snapshot) { $Snapshot.PrivilegedPolicy }
+            else { Get-Content -LiteralPath $policyPath -Raw -Encoding utf8 }
     $names = ConvertFrom-Json -InputObject $json -NoEnumerate
 }
 catch {
@@ -94,10 +99,16 @@ function New-IdentityException {
 
 # The engine returns null compliance for HR records that require separate review.
 # It also preserves directory-only identities without a second membership scan.
-$directoryOnly = $null
-$compare = Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1'
-$reviews = & $compare -DirectoryOnly ([ref]$directoryOnly) |
-    Where-Object { $null -eq $_.IsCompliant }
+if ($null -ne $Snapshot) {
+    $directoryOnly = $Snapshot.DirectoryOnly
+    $reviews = $Snapshot.Employees | Where-Object { $null -eq $_.IsCompliant }
+}
+else {
+    $directoryOnly = $null
+    $compare = Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1'
+    $reviews = & $compare -DirectoryOnly ([ref]$directoryOnly) |
+        Where-Object { $null -eq $_.IsCompliant }
+}
 
 foreach ($employee in $reviews) {
     foreach ($finding in $employee.Findings) {
@@ -107,3 +118,4 @@ foreach ($employee in $reviews) {
 foreach ($identity in $directoryOnly) {
     New-IdentityException -Identity $identity -Finding 'ORPHANED_IDENTITY'
 }
+if ($null -ne $PrivilegedGroups) { $PrivilegedGroups.Value = $privileged }

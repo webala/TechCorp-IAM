@@ -1,0 +1,273 @@
+#Requires -Version 7.4
+using namespace System.Collections.Generic
+using namespace System.IO
+using namespace System.Security.Cryptography
+using namespace System.Text.Json
+
+<#
+.SYNOPSIS
+    Produce a read-only security assessment from one validated lab snapshot.
+.PARAMETER ExportFormat
+    Optionally publish Json, Csv or Both in reports/<RunId>. Default is memory only.
+.EXAMPLE
+    $report = ./scripts/New-IdentitySecurityReport.ps1 -ExportFormat Both
+    $report.Summary
+    $report.Findings | Where-Object Severity -eq Critical
+#>
+[CmdletBinding()]
+param(
+    [Alias('Export')]
+    [ValidateSet('None','Json','Csv','Both')]
+    [string]$ExportFormat = 'None'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$timer = [Diagnostics.Stopwatch]::StartNew()
+$runId = 'RUN-' + [guid]::NewGuid().ToString('N')
+$dataPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'data'
+$policies = 'role-mappings.json','privileged-groups.json','sod-rules.json'
+$files = @('report-baseline.json','employees.csv','memberships.csv') + $policies
+$levels = [string[]]@('Critical','High','Medium','Low','Informational')
+$comparer = [StringComparer]::OrdinalIgnoreCase
+
+function Read-ReportBaseline {
+    param([string]$Json)
+    # Count properties before lookup so repeated keys cannot shadow reviewed values.
+    $doc = [JsonDocument]::Parse($Json, [JsonDocumentOptions]::new())
+    try {
+        $root = $doc.RootElement
+        $pins = $root.GetProperty('PolicySha256')
+        if (@($root.EnumerateObject()).Count -ne 3 -or @($pins.EnumerateObject()).Count -ne $policies.Count) {
+            throw 'Unexpected baseline fields.'
+        }
+        $baseline = @{ PolicySha256 = @{} }
+        foreach ($key in 'EmployeeCount','MembershipCount') {
+            $value = $root.GetProperty($key).GetInt64()
+            if ($value -lt 1) { throw 'Invalid baseline count.' }
+            $baseline[$key] = $value
+        }
+        foreach ($policy in $policies) {
+            $baseline.PolicySha256[$policy] = $pins.GetProperty($policy).GetString()
+        }
+        return $baseline
+    }
+    finally { $doc.Dispose() }
+}
+
+function Read-ReportSnapshot {
+    $text = @{}
+    $hashes = [ordered]@{}
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    foreach ($file in $files) {
+        $path = Join-Path $dataPath $file
+        if ([File]::GetAttributes($path) -band [FileAttributes]::ReparsePoint) { throw 'Linked input.' }
+        $bytes = [File]::ReadAllBytes($path)
+        $hashes[$file] = [Convert]::ToHexString([SHA256]::HashData($bytes))
+        $text[$file] = $utf8.GetString($bytes).TrimStart([char]0xFEFF)
+    }
+    # The baseline must be reviewed independently of the files being checked.
+    $baseline = Read-ReportBaseline $text['report-baseline.json']
+    foreach ($policy in $policies) {
+        $approved = $baseline.PolicySha256[$policy]
+        if ($approved -isnot [string] -or !$comparer.Equals($approved, $hashes[$policy])) {
+            throw 'Unapproved policy.'
+        }
+    }
+
+    $counts = $null
+    $directoryOnly = $null
+    $employees = @(& (Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1') -SourceText $text `
+        -SourceCounts ([ref]$counts) -DirectoryOnly ([ref]$directoryOnly))
+    if ($counts.EmployeeCount -ne $baseline.EmployeeCount -or $counts.MembershipCount -ne $baseline.MembershipCount -or
+        $employees.Count -ne $baseline.EmployeeCount -or $directoryOnly -isnot [array]) {
+        throw 'Incomplete source or comparison.'
+    }
+    [pscustomobject]@{
+        Employees = $employees
+        DirectoryOnly = $directoryOnly
+        PrivilegedPolicy = $text['privileged-groups.json']
+        ConflictPolicy = $text['sod-rules.json']
+        SourceSha256 = $hashes
+    }
+}
+
+function New-ReportFinding {
+    param(
+        [string]$EmployeeId, [string]$Category, [string]$Finding, [string]$Severity,
+        [string[]]$Groups, [string]$Action, [bool]$Investigate = $true, $RuleId = $null
+    )
+    if ([string]::IsNullOrWhiteSpace($EmployeeId) -or [string]::IsNullOrWhiteSpace($Action) -or
+        $null -eq $Groups -or [array]::IndexOf($levels, $Severity) -lt 0) { throw 'Invalid finding.' }
+    # Escape the delimiter in the employee component. Finding codes are unique
+    # across categories and only SOD_VIOLATION can have a rule suffix.
+    $key = [uri]::EscapeDataString($EmployeeId.Trim().ToUpperInvariant()).Replace('-', '%2D')
+    $id = "$key-$Finding"
+    if ($null -ne $RuleId) {
+        if ($RuleId -isnot [string] -or [string]::IsNullOrWhiteSpace($RuleId)) { throw 'Missing rule ID.' }
+        $id += '-' + [uri]::EscapeDataString($RuleId.Trim().ToUpperInvariant())
+    }
+    if (!$seen.Add($id)) { throw 'Duplicate security finding.' }
+    [pscustomobject]@{
+        FindingId = $id
+        EmployeeId = $EmployeeId
+        Category = $Category
+        Finding = $Finding
+        Severity = $Severity
+        RuleId = $RuleId
+        AffectedGroups = $Groups
+        RequiresInvestigation = $Investigate
+        RecommendedAction = $Action
+        RemediationPerformed = $false
+    }
+}
+
+function Get-NormalisedFindings {
+    $seen = [HashSet[string]]::new([StringComparer]::Ordinal)
+    $unresolved = [HashSet[string]]::new($comparer)
+    $identities = [HashSet[string]]::new($comparer)
+    foreach ($employee in $snapshot.Employees) {
+        $id = $employee.EmployeeId
+        if (!$identities.Add($id)) { throw 'Duplicate employee.' }
+        if ($null -eq $employee.IsCompliant) {
+            [void]$unresolved.Add($id)
+            continue
+        }
+        $missing = $employee.MissingGroups
+        $excess = $employee.ExcessGroups
+        if ($employee.IsCompliant -isnot [bool] -or $employee.IsCompliant -ne (!$missing.Count -and !$excess.Count)) {
+            throw 'Contradictory compliance result.'
+        }
+        if ($missing.Count) {
+            New-ReportFinding -EmployeeId $id -Category AccessDrift -Finding MISSING_ACCESS -Severity Medium `
+                -Groups $missing -Action 'Confirm the role and obtain approval before restoring missing access.'
+        }
+        if ($excess.Count) {
+            $severity = if ($privileged.Overlaps([string[]]$excess)) { 'Critical' } else { 'High' }
+            New-ReportFinding -EmployeeId $id -Category AccessDrift -Finding EXCESS_ACCESS -Severity $severity `
+                -Groups $excess -Action 'Review grants with the access owner and obtain approval before removing excess access.'
+        }
+    }
+    foreach ($entry in $snapshot.DirectoryOnly) {
+        if (!$identities.Add($entry.EmployeeId)) { throw 'Duplicate directory identity.' }
+        [void]$unresolved.Add($entry.EmployeeId)
+    }
+
+    # Exactly one final exception must cover each unresolved or directory-only ID.
+    foreach ($item in $exceptions) {
+        if (!$unresolved.Remove($item.EmployeeId) -or $item.Finding -cnotin @(
+            'TERMINATED_WITH_ACCESS','TERMINATED_NO_GROUP_ACCESS','UNKNOWN_ROLE','INVALID_STATUS','ORPHANED_IDENTITY'
+        ) -or $item.RequiresInvestigation -isnot [bool] -or $item.RemediationPerformed -isnot [bool] -or $item.RemediationPerformed) {
+            throw 'Unexpected exception.'
+        }
+        New-ReportFinding -EmployeeId $item.EmployeeId -Category IdentityException -Finding $item.Finding `
+            -Severity $item.Severity -Groups $item.ActualGroups -Investigate $item.RequiresInvestigation -Action $item.RecommendedAction
+    }
+    if ($unresolved.Count) { throw 'Missing classification.' }
+    foreach ($hit in $conflicts) {
+        if (!$identities.Contains($hit.EmployeeId) -or $hit.Finding -cne 'SOD_VIOLATION' -or
+            $hit.ConflictingGroups.Count -ne 2 -or $null -eq $hit.RuleId -or
+            $hit.RequiresInvestigation -isnot [bool] -or !$hit.RequiresInvestigation -or
+            $hit.RemediationPerformed -isnot [bool] -or $hit.RemediationPerformed) { throw 'Invalid conflict.' }
+        New-ReportFinding -EmployeeId $hit.EmployeeId -Category SeparationOfDuties -Finding SOD_VIOLATION `
+            -RuleId $hit.RuleId -Severity $hit.Severity -Groups $hit.ConflictingGroups `
+            -Action 'Investigate the conflicting duties with both process owners and review assignment history.'
+    }
+}
+
+function Get-ReportSummary {
+    $severityCounts = [ordered]@{}
+    $highestCounts = [ordered]@{}
+    foreach ($level in $levels) {
+        $severityCounts[$level] = 0
+        $highestCounts[$level] = 0
+    }
+    $categories = [ordered]@{ AccessDrift = 0; IdentityException = 0; SeparationOfDuties = 0 }
+    $investigate = 0
+    foreach ($item in $findings) {
+        $severityCounts[$item.Severity]++
+        $categories[$item.Category]++
+        if ($item.RequiresInvestigation) { $investigate++ }
+        $id = $item.EmployeeId
+        if (!$risk.ContainsKey($id)) {
+            $risk.Add($id, [pscustomobject]@{ EmployeeId = $id; HighestSeverity = $item.Severity; FindingCount = 0 })
+        }
+        $entry = $risk[$id]
+        $entry.FindingCount++
+        if ([array]::IndexOf($levels, $item.Severity) -lt [array]::IndexOf($levels, $entry.HighestSeverity)) {
+            $entry.HighestSeverity = $item.Severity
+        }
+    }
+    foreach ($entry in $risk.Values) { $highestCounts[$entry.HighestSeverity]++ }
+
+    $evaluated = $compliant = 0
+    foreach ($employee in $snapshot.Employees) {
+        if ($null -ne $employee.IsCompliant) { $evaluated++ }
+        if ($employee.IsCompliant) { $compliant++ }
+    }
+    $rate = if ($evaluated) { [math]::Round(100.0 * $compliant / $evaluated, 2) } else { $null }
+    [pscustomobject]@{
+        TotalIdentities = $snapshot.Employees.Count + $snapshot.DirectoryOnly.Count
+        TotalEmployees = $snapshot.Employees.Count
+        DirectoryOnlyIdentities = $snapshot.DirectoryOnly.Count
+        EvaluatedEmployees = $evaluated
+        UnevaluatedEmployees = $snapshot.Employees.Count - $evaluated
+        CompliantEmployees = $compliant
+        NonCompliantEmployees = $evaluated - $compliant
+        ComplianceRate = $rate
+        TotalFindings = $findings.Count
+        AffectedIdentities = $risk.Count
+        InvestigationRequired = $investigate
+        CriticalIdentities = $highestCounts.Critical
+        FindingsBySeverity = $severityCounts
+        FindingsByCategory = $categories
+        IdentitiesByHighestSeverity = $highestCounts
+    }
+}
+
+try {
+    $stage = 'source validation, baseline checks and reconciliation'
+    $snapshot = Read-ReportSnapshot
+    $stage = 'identity exception detection'
+    $privileged = $null
+    $exceptions = @(& (Join-Path $PSScriptRoot 'Find-IdentityExceptions.ps1') -Snapshot $snapshot -PrivilegedGroups ([ref]$privileged))
+    if ($privileged -isnot [HashSet[string]] -or !$privileged.Count) { throw 'Missing policy.' }
+    $stage = 'access conflict detection'
+    $completed = $false
+    $conflicts = @(& (Join-Path $PSScriptRoot 'Find-AccessConflicts.ps1') -Snapshot $snapshot -Completed ([ref]$completed))
+    if ($completed -isnot [bool] -or !$completed) { throw 'Incomplete assessment.' }
+    $stage = 'finding validation and risk aggregation'
+    $findings = @(Get-NormalisedFindings)
+    $risk = [Dictionary[string,object]]::new($comparer)
+    $summary = Get-ReportSummary
+
+    $stage = 'snapshot consistency checks'
+    foreach ($file in $files) {
+        $current = Get-FileHash -LiteralPath (Join-Path $dataPath $file) -Algorithm SHA256
+        if ($current.Hash -cne $snapshot.SourceSha256[$file]) { throw 'Changed input.' }
+    }
+    $report = [pscustomobject]@{
+        Metadata = [pscustomobject]@{
+            RunId = $runId
+            GeneratedAtUtc = [DateTime]::UtcNow.ToString('o')
+            SchemaVersion = '1.0.0'
+            ExecutionStatus = 'Success'
+            DurationMs = $timer.ElapsedMilliseconds
+            ControlsExecuted = @('AccessDrift','IdentityException','SeparationOfDuties')
+            DataSources = $files
+            SourceSha256 = $snapshot.SourceSha256
+        }
+        Summary = $summary
+        Findings = $findings
+        IdentityRisk = @($risk.Values)
+    }
+    if ($ExportFormat -ne 'None') {
+        $stage = 'private report export'
+        . (Join-Path $PSScriptRoot 'Export-IdentityReport.ps1')
+        Export-IdentityReport -Report $report -Format $ExportFormat
+    }
+    $report
+}
+catch {
+    throw "Security report stopped during $stage. No successful report was returned."
+}
