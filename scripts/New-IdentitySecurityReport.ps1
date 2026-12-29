@@ -9,6 +9,8 @@ using namespace System.Text.Json
     Produce a read-only security assessment from one validated lab snapshot.
 .PARAMETER ExportFormat
     Optionally publish Json, Csv or Both in reports/<RunId>. Default is memory only.
+.PARAMETER ProjectRoot
+    Absolute workspace containing data/ and reports/. Scripts always run from this installation.
 .EXAMPLE
     $report = ./scripts/New-IdentitySecurityReport.ps1 -ExportFormat Both
     $report.Summary
@@ -18,14 +20,20 @@ using namespace System.Text.Json
 param(
     [Alias('Export')]
     [ValidateSet('None','Json','Csv','Both')]
-    [string]$ExportFormat = 'None'
+    [string]$ExportFormat = 'None',
+    [ValidateNotNullOrEmpty()]
+    [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot)
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $runId = 'RUN-' + [guid]::NewGuid().ToString('N')
-$dataPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'data'
+if (![Path]::IsPathFullyQualified($ProjectRoot) -or ![Directory]::Exists($ProjectRoot) -or
+    ([File]::GetAttributes($ProjectRoot) -band [FileAttributes]::ReparsePoint)) {
+    throw 'Expected an absolute project directory without a link.'
+}
+$dataPath = Join-Path $ProjectRoot 'data'
 $policies = 'role-mappings.json','privileged-groups.json','sod-rules.json'
 $files = @('report-baseline.json','employees.csv','memberships.csv') + $policies
 $levels = [string[]]@('Critical','High','Medium','Low','Informational')
@@ -56,6 +64,7 @@ function Read-ReportBaseline {
 }
 
 function Read-ReportSnapshot {
+    if ([File]::GetAttributes($dataPath) -band [FileAttributes]::ReparsePoint) { throw 'Linked data directory.' }
     $text = @{}
     $hashes = [ordered]@{}
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
@@ -264,7 +273,7 @@ try {
     if ($ExportFormat -ne 'None') {
         $stage = 'private report export'
         . (Join-Path $PSScriptRoot 'Export-IdentityReport.ps1')
-        Export-IdentityReport -Report $report -Format $ExportFormat
+        Export-IdentityReport -Report $report -Format $ExportFormat -ProjectRoot $ProjectRoot
     }
     $report
 }

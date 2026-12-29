@@ -10,3 +10,8 @@
 # Generated identity reports and local files
 /reports/
 .DS_Store
+
+
+# Test results and coverage reports
+/test-results/
+/coverage/

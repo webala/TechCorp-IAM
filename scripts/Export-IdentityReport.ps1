@@ -58,10 +58,15 @@ function Write-FindingCsv {
 function Export-IdentityReport {
     param(
         [Parameter(Mandatory)]$Report,
-        [Parameter(Mandatory)][ValidateSet('Json','Csv','Both')][string]$Format
+        [Parameter(Mandatory)][ValidateSet('Json','Csv','Both')][string]$Format,
+        [ValidateNotNullOrEmpty()][string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot)
     )
     if ($Report.Metadata.RunId -cnotmatch '\ARUN-[0-9a-f]{32}\z') { throw 'Invalid report name.' }
-    $parent = Join-Path (Split-Path -Parent $PSScriptRoot) 'reports'
+    if (![Path]::IsPathFullyQualified($ProjectRoot) -or ![Directory]::Exists($ProjectRoot) -or
+        ([File]::GetAttributes($ProjectRoot) -band [FileAttributes]::ReparsePoint)) {
+        throw 'Expected an absolute project directory without a link.'
+    }
+    $parent = Join-Path $ProjectRoot 'reports'
     if (![Directory]::Exists($parent)) { New-PrivateReportDirectory $parent }
     if ([File]::GetAttributes($parent) -band [FileAttributes]::ReparsePoint) { throw 'Linked report directory.' }
     if (!$IsWindows -and ([int][File]::GetUnixFileMode($parent) -band 18)) { throw 'Shared writable reports folder.' }
