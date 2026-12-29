@@ -89,7 +89,8 @@ function New-IdentityException {
         Finding               = $Finding
         Severity              = $severity
         EmploymentStatus      = $status
-        ActualGroups          = $Identity.ActualGroups
+        # Keep the detector's evidence independent of the reconciliation array.
+        ActualGroups          = $Identity.ActualGroups.Clone()
         PrivilegedGroups      = $matchesPolicy
         RequiresInvestigation = $investigate
         RecommendedAction     = $action

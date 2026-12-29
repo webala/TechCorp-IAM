@@ -20,30 +20,49 @@ $dataFolder = Join-Path (Split-Path -Parent $PSScriptRoot) 'data'
 function Import-IdentityCsv {
     param([string]$FileName, [string[]]$RequiredColumns)
 
-    $path = Join-Path $dataFolder $FileName
+    # Parse logical CSV records once. Converting to objects first can silently
+    # discard extra fields, and a line or comma split would break quoted data.
     try {
-        if ($null -ne $SourceText) {
-            $rows = @(ConvertFrom-Csv -InputObject $SourceText[$FileName] -ErrorAction Stop -WarningAction Stop)
-        }
-        else {
-            $rows = @(Import-Csv -LiteralPath $path -Encoding utf8 -ErrorAction Stop -WarningAction Stop)
-        }
+        $text = if ($null -ne $SourceText) { $SourceText[$FileName] }
+                else { [IO.File]::ReadAllText((Join-Path $dataFolder $FileName), [Text.UTF8Encoding]::new($false, $true)) }
+        $reader = [Microsoft.VisualBasic.FileIO.TextFieldParser]::new([IO.StringReader]::new($text))
+        $reader.SetDelimiters(',')
+        $reader.HasFieldsEnclosedInQuotes = $true
+        $reader.TrimWhiteSpace = $false
     }
-    catch {
-        throw "Cannot import $FileName. Check the file and its CSV headers."
-    }
+    catch { throw "Cannot import $FileName. Check the CSV file." }
 
-    if ($rows.Count -eq 0) {
-        throw "$FileName contains no records."
-    }
-    foreach ($row in $rows) {
-        foreach ($column in $RequiredColumns) {
-            if ([string]::IsNullOrWhiteSpace($row.PSObject.Properties[$column].Value)) {
-                throw "$FileName has a missing or blank $column field."
-            }
+    try {
+        $columns = [Collections.Generic.Dictionary[string,int]]::new([StringComparer]::OrdinalIgnoreCase)
+        $header = $reader.ReadFields()
+        if ($null -eq $header) { throw "$FileName contains no records." }
+        for ($i = 0; $i -lt $header.Length; $i++) {
+            if (!$columns.TryAdd($header[$i], $i)) { throw "$FileName has duplicate CSV headers." }
         }
+        foreach ($column in $RequiredColumns) {
+            if (!$columns.ContainsKey($column)) { throw "$FileName is missing the $column column." }
+        }
+        if ($header.Length -ne $RequiredColumns.Length) { throw "$FileName has unexpected CSV columns." }
+
+        $count = 0
+        while (!$reader.EndOfData) {
+            $values = $reader.ReadFields()
+            if ($values.Length -ne $header.Length) { throw "$FileName has a record with an invalid field count." }
+            $row = [ordered]@{}
+            foreach ($column in $RequiredColumns) {
+                $value = $values[$columns[$column]]
+                if ([string]::IsNullOrWhiteSpace($value)) { throw "$FileName has a missing or blank $column field." }
+                $row[$column] = $value
+            }
+            $count++
+            [pscustomobject]$row
+        }
+        if (!$count) { throw "$FileName contains no records." }
     }
-    return $rows
+    catch [Microsoft.VisualBasic.FileIO.MalformedLineException] {
+        throw "$FileName contains a malformed CSV record."
+    }
+    finally { $reader.Dispose() }
 }
 
 # Keep both collections as arrays even when the CSV contains only one record.
@@ -63,28 +82,41 @@ foreach ($employee in $employees) {
 try {
     $json = if ($null -ne $SourceText) { $SourceText['role-mappings.json'] }
             else { Get-Content -LiteralPath (Join-Path $dataFolder 'role-mappings.json') -Raw -Encoding utf8 -ErrorAction Stop }
-    $roleMappings = ConvertFrom-Json -InputObject $json -AsHashtable -NoEnumerate -ErrorAction Stop
+    $document = [System.Text.Json.JsonDocument]::Parse([string]$json, [System.Text.Json.JsonDocumentOptions]::new())
 }
 catch {
     throw 'Cannot import role-mappings.json. Check the file and its JSON syntax.'
 }
 
-if ($roleMappings -isnot [System.Collections.IDictionary] -or $roleMappings.psbase.Count -eq 0) {
-    throw 'role-mappings.json must contain a non-empty object.'
-}
-foreach ($entry in $roleMappings.GetEnumerator()) {
-    if ([string]::IsNullOrWhiteSpace($entry.Key) -or $entry.Value -isnot [array]) {
-        throw 'Each role must have a name and an array of groups.'
+# Enumerate every property before projecting to a dictionary. A normal JSON
+# conversion can overwrite an earlier mapping with the same decoded name.
+try {
+    $roleMappings = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) {
+        throw 'role-mappings.json must contain a non-empty object.'
     }
-    if ($entry.Value.Count -eq 0 -and -not $AllowEmptyRoleGroups) {
-        throw 'Each role must have at least one group.'
-    }
-    foreach ($group in $entry.Value) {
-        if ($group -isnot [string] -or [string]::IsNullOrWhiteSpace($group)) {
-            throw 'Each mapped group must be a non-empty string.'
+    foreach ($entry in $document.RootElement.EnumerateObject()) {
+        $name = $entry.Name.Trim()
+        if (!$name -or $entry.Value.ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
+            throw 'Each role must have a name and an array of groups.'
         }
+        if ($roleMappings.ContainsKey($name)) { throw 'Multiple role mappings resolve to the same role name.' }
+        if ($entry.Value.GetArrayLength() -eq 0 -and !$AllowEmptyRoleGroups) {
+            throw 'Each role must have at least one group.'
+        }
+        $roleMappings[$name] = [string[]]@(
+            foreach ($group in $entry.Value.EnumerateArray()) {
+                if ($group.ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
+                    [string]::IsNullOrWhiteSpace($group.GetString())) {
+                    throw 'Each mapped group must be a non-empty string.'
+                }
+                $group.GetString()
+            }
+        )
     }
+    if (!$roleMappings.psbase.Count) { throw 'role-mappings.json must contain a non-empty object.' }
 }
+finally { $document.Dispose() }
 
 # Preserve unknown roles and orphaned memberships for the reconciliation step.
 [pscustomobject]@{

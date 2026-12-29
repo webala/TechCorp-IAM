@@ -22,12 +22,13 @@ Each HR record has one `JobRole`. The role mapping defines **expected access** f
 
 ```mermaid
 flowchart TD
-    HR[HR employees] --> Import[Import and validate inputs]
-    Policy[Role mappings] --> Import
-    Directory[Directory memberships] --> Import
-    Import -->|Invalid| Stop[Stop processing]
-    Import -->|Valid| Index[Build role and membership indexes]
-    Index -->|Ambiguous role names| Stop
+    HR[HR employees] --> CSV{"CSV headers, records and fields valid?"}
+    Directory[Directory memberships] --> CSV
+    CSV -->|No| Stop[Stop processing]
+    CSV -->|Yes| Policy{"Role mappings valid?"}
+    Mappings[Role mapping policy] --> Policy
+    Policy -->|No| Stop
+    Policy -->|Yes| Index[Build role and membership indexes]
     Index --> Correlate[Match each HR employee by ID]
     Correlate --> Check{Active with a mapped role?}
     Check -->|Yes| Compare[Compare expected and actual groups]
@@ -44,18 +45,35 @@ The diagram shows data flow. When an analyst runs [Find-IdentityExceptions.ps1](
 
 ## Data ingestion and validation
 
-[Import-IdentityData.ps1](../../scripts/Import-IdentityData.ps1) resolves the data directory relative to the script and reads UTF-8 files. It returns a single object with `Employees` and `Memberships` arrays and a `RoleMappings` dictionary. A one-row CSV still produces an array.
+[Import-IdentityData.ps1](../../scripts/Import-IdentityData.ps1) reads UTF-8 files from the project's data directory or accepts the report's captured contents through `-SourceText`. Both paths use the same CSV parser. The importer returns one object with `Employees` and `Memberships` arrays and a `RoleMappings` dictionary. A one-row CSV still produces an array.
 
 | Input | Validation rules |
 | --- | --- |
-| Both CSVs | Files must be readable, parse without CSV warnings or errors, contain at least one record and supply a non-blank value for every required field. |
+| Both CSVs | Each expected header must appear exactly once, in any order. Header matching ignores case. Extra columns are rejected. At least one data record is required. Each record must match the header width and supply a non-blank value for every required field. |
 | Employees | Required fields are `EmployeeId`, `DisplayName`, `Department`, `JobRole` and `Status`. Duplicate employee IDs after trimming and case-insensitive matching stop the import. |
 | Memberships | Each row requires `EmployeeId` and `GroupName`. Multiple rows per employee are valid. |
-| Role mappings | The file must parse as a non-empty JSON object. Each non-blank role name must map to an array of non-blank group name strings. |
+| Role mappings | The file must parse as a non-empty JSON object. Each non-blank role name must be unique after trimming and case-insensitive matching. Each value must be an array of non-blank group name strings. |
 
 By default, an empty group array also stops the import. The comparison engine passes `-AllowEmptyRoleGroups` to accept an explicit `[]` for a recognised role. The switch leaves the other checks in place.
 
 A blank status fails validation. A populated but unrecognised status reaches the comparison engine for investigation. Unknown roles and unmatched membership IDs also survive import. This keeps evidence available when the sources disagree.
+
+### Why record width matters
+
+This malformed synthetic membership record keeps the row count unchanged.
+
+```csv
+EmployeeId,GroupName
+"EMP006","SG-Finance-Officers","SG-IT-Admins"
+```
+
+The previous CSV conversion silently discarded the third field. Losing the administrator group hid both excess access and a separation of duties violation. The importer now uses .NET `TextFieldParser` to read each logical record and checks its field count before building an identity object. The extra field stops the import and prevents report publication. Quoted fields can still contain commas, doubled quotes and embedded line breaks. For example, `"Sample, Employee"` counts as one field.
+
+When a record fails validation, ask the source owner to check the export schema and regenerate the file. Dropping the extra field by hand could erase evidence of privileged access.
+
+### Why role names must be unique
+
+Converting a JSON object directly to a dictionary can discard an earlier definition of the same role. The importer checks each decoded JSON property name before adding it to the role mapping. It rejects a repeated `Reader` key, its escaped equivalent `"Read\u0065r"` and a second spelling such as `" reader "`. A matching policy fingerprint still permits an ambiguous file to reach the parser. Ask the policy owner to confirm which groups belong to the role before approving a corrected file.
 
 ## Reconciliation engine
 
@@ -118,9 +136,9 @@ For EMP001, reconciliation identifies `SG-Procurement-Officers` as the extra gro
 ## Limitations and security considerations
 
 - **Snapshot completeness.** Eight valid records would still pass if yesterday's HR export contained 150,000 employees. A partial HR export can inflate directory-only findings. A partial membership export can invent missing access and hide excessive grants. The importer does not check freshness, source totals, or changes against a trusted baseline. Verify these independently before acting.
-- **Policy integrity.** A changed mapping could make an unauthorised grant appear compliant. Protect source files from unauthorised edits, review policy changes and verify their provenance. The importer does not explicitly reject duplicate JSON keys before parsing. A parser can discard earlier values before the engine checks for collisions.
+- **Policy integrity.** A unique, syntactically valid mapping can still grant too much access. Protect source files from unauthorised edits, review policy changes with the business owner and verify their provenance.
 - **Access coverage.** A directory-only account with zero memberships leaves no row in this export. The engine does not expand nested groups or inspect direct application grants, account sign-in state or active sessions.
 - **Scale.** Dictionary lookups avoid rescanning every membership for every employee. Expected processing time grows with input rows and the group sets compared per employee. Import still loads the snapshots into memory. Large exports and employees with many groups increase memory use, especially if the caller collects every result.
 - **Human review.** Stale data can prompt both unnecessary revocations and unsafe grants. Confirm discrepancies with the relevant owners and obtain approval before changing access. Restrict access to reports because employee IDs and group assignments expose sensitive information.
 
-The [comparison tests](../../tests/Compare-IdentityAccess.Tests.ps1) cover simultaneous missing and excess access, duplicate memberships, invalid statuses, unknown roles, empty mappings and directory-only identities.
+The [ingestion tests](../../tests/pester/integration/Import-IdentityData.Tests.ps1) check the input contract. The [comparison tests](../../tests/pester/integration/Compare-IdentityAccess.Tests.ps1) cover simultaneous missing and excess access, duplicate memberships, invalid statuses, unknown roles, empty mappings and directory-only identities. The [report regressions](../../tests/pester/regression/SecurityRegressions.Tests.ps1) verify that invalid evidence stops publication.

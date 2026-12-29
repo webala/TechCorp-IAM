@@ -131,15 +131,96 @@ function New-ReportFinding {
     }
 }
 
+function Get-EvidenceGroupSet {
+    # Validate before PowerShell can coerce nulls or numbers to strings.
+    param($Groups)
+    if ($Groups -isnot [array]) { throw 'Expected an array of group names.' }
+    $set = [HashSet[string]]::new($comparer)
+    foreach ($group in $Groups) {
+        if ($group -isnot [string] -or [string]::IsNullOrWhiteSpace($group) -or !$set.Add($group.Trim())) {
+            throw 'Invalid or repeated group in detector evidence.'
+        }
+    }
+    return ,$set
+}
+
+function Read-ConflictPolicyIndex {
+    param([string]$Json)
+    # The detector validates the schema. Independently look up the approved pair
+    # and severity from the captured policy, without rescanning any memberships.
+    $index = [Dictionary[string,object]]::new($comparer)
+    $document = [JsonDocument]::Parse($Json, [JsonDocumentOptions]::new())
+    try {
+        foreach ($rule in $document.RootElement.EnumerateArray()) {
+            $fields = [Dictionary[string,JsonElement]]::new($comparer)
+            foreach ($field in $rule.EnumerateObject()) { $fields.Add($field.Name, $field.Value) }
+            $id = $fields['RuleId'].GetString().Trim()
+            $pair = [string[]]@(
+                foreach ($group in $fields['ConflictingGroups'].EnumerateArray()) { $group.GetString().Trim() }
+            )
+            $index.Add($id, [pscustomobject]@{
+                RuleId = $id
+                Groups = $pair
+                Severity = $fields['Severity'].GetString().Trim()
+            })
+        }
+    }
+    finally { $document.Dispose() }
+    return $index
+}
+
+function Assert-ExceptionEvidence {
+    param($Item, $Source, [string]$Reason)
+    $groups = Get-EvidenceGroupSet $Item.ActualGroups
+    if (!$groups.SetEquals($Source.ActualGroups)) { throw 'Exception memberships differ from the snapshot.' }
+    $privilegedEvidence = Get-EvidenceGroupSet $Item.PrivilegedGroups
+    $groups.IntersectWith($privileged)
+    if (!$privilegedEvidence.SetEquals($groups)) { throw 'Incorrect privileged membership evidence.' }
+
+    $expected = $Reason
+    $severity = 'High'
+    if ($Reason -eq 'ORPHANED_IDENTITY') {
+        if ($null -ne $Item.EmploymentStatus -or !$Source.ActualGroups.Count) { throw 'Invalid orphan evidence.' }
+        if ($groups.Count) { $severity = 'Critical' }
+    }
+    else {
+        if ($Item.EmploymentStatus -isnot [string] -or !$comparer.Equals($Item.EmploymentStatus, $Source.EmploymentStatus)) {
+            throw 'Incorrect employment status.'
+        }
+        switch ($Reason) {
+            'PENDING_TERMINATION_REVIEW' {
+                if ($Source.ActualGroups.Count) {
+                    $expected = 'TERMINATED_WITH_ACCESS'
+                    if ($groups.Count) { $severity = 'Critical' }
+                }
+                else {
+                    $expected = 'TERMINATED_NO_GROUP_ACCESS'
+                    $severity = 'Informational'
+                }
+            }
+            'UNKNOWN_ROLE'   { $severity = 'Medium' }
+            'INVALID_STATUS' { $severity = 'High' }
+            default { throw 'Unexpected reconciliation reason.' }
+        }
+    }
+    if ($Item.Finding -isnot [string] -or ![StringComparer]::Ordinal.Equals($Item.Finding, $expected) -or
+        $Item.Severity -isnot [string] -or ![StringComparer]::Ordinal.Equals($Item.Severity, $severity) -or
+        $Item.RequiresInvestigation -isnot [bool] -or $Item.RequiresInvestigation -ne ($severity -ne 'Informational') -or
+        $Item.RemediationPerformed -isnot [bool] -or $Item.RemediationPerformed) {
+        throw 'Exception classification contradicts the snapshot.'
+    }
+}
+
 function Get-NormalisedFindings {
     $seen = [HashSet[string]]::new([StringComparer]::Ordinal)
-    $unresolved = [HashSet[string]]::new($comparer)
-    $identities = [HashSet[string]]::new($comparer)
+    $unresolved = [Dictionary[string,string]]::new($comparer)
+    $identities = [Dictionary[string,object]]::new($comparer)
     foreach ($employee in $snapshot.Employees) {
         $id = $employee.EmployeeId
-        if (!$identities.Add($id)) { throw 'Duplicate employee.' }
+        if (!$identities.TryAdd($id, $employee)) { throw 'Duplicate employee.' }
         if ($null -eq $employee.IsCompliant) {
-            [void]$unresolved.Add($id)
+            if ($employee.Findings.Count -ne 1) { throw 'Ambiguous reconciliation reason.' }
+            $unresolved.Add($id, $employee.Findings[0])
             continue
         }
         $missing = $employee.MissingGroups
@@ -158,28 +239,39 @@ function Get-NormalisedFindings {
         }
     }
     foreach ($entry in $snapshot.DirectoryOnly) {
-        if (!$identities.Add($entry.EmployeeId)) { throw 'Duplicate directory identity.' }
-        [void]$unresolved.Add($entry.EmployeeId)
+        if (!$identities.TryAdd($entry.EmployeeId, $entry)) { throw 'Duplicate directory identity.' }
+        $unresolved.Add($entry.EmployeeId, 'ORPHANED_IDENTITY')
     }
 
     # Exactly one final exception must cover each unresolved or directory-only ID.
     foreach ($item in $exceptions) {
-        if (!$unresolved.Remove($item.EmployeeId) -or $item.Finding -cnotin @(
-            'TERMINATED_WITH_ACCESS','TERMINATED_NO_GROUP_ACCESS','UNKNOWN_ROLE','INVALID_STATUS','ORPHANED_IDENTITY'
-        ) -or $item.RequiresInvestigation -isnot [bool] -or $item.RemediationPerformed -isnot [bool] -or $item.RemediationPerformed) {
+        if ($item.EmployeeId -isnot [string] -or !$unresolved.ContainsKey($item.EmployeeId)) {
             throw 'Unexpected exception.'
         }
-        New-ReportFinding -EmployeeId $item.EmployeeId -Category IdentityException -Finding $item.Finding `
-            -Severity $item.Severity -Groups $item.ActualGroups -Investigate $item.RequiresInvestigation -Action $item.RecommendedAction
+        $source = $identities[$item.EmployeeId]
+        Assert-ExceptionEvidence $item $source $unresolved[$item.EmployeeId]
+        [void]$unresolved.Remove($item.EmployeeId)
+        New-ReportFinding -EmployeeId $source.EmployeeId -Category IdentityException -Finding $item.Finding `
+            -Severity $item.Severity -Groups $source.ActualGroups -Investigate $item.RequiresInvestigation -Action $item.RecommendedAction
     }
     if ($unresolved.Count) { throw 'Missing classification.' }
+
     foreach ($hit in $conflicts) {
-        if (!$identities.Contains($hit.EmployeeId) -or $hit.Finding -cne 'SOD_VIOLATION' -or
-            $hit.ConflictingGroups.Count -ne 2 -or $null -eq $hit.RuleId -or
+        if ($hit.EmployeeId -isnot [string] -or !$identities.ContainsKey($hit.EmployeeId) -or
+            $hit.Finding -isnot [string] -or ![StringComparer]::Ordinal.Equals($hit.Finding, 'SOD_VIOLATION') -or
+            $hit.RuleId -isnot [string] -or !$approvedRules.ContainsKey($hit.RuleId.Trim()) -or
             $hit.RequiresInvestigation -isnot [bool] -or !$hit.RequiresInvestigation -or
             $hit.RemediationPerformed -isnot [bool] -or $hit.RemediationPerformed) { throw 'Invalid conflict.' }
-        New-ReportFinding -EmployeeId $hit.EmployeeId -Category SeparationOfDuties -Finding SOD_VIOLATION `
-            -RuleId $hit.RuleId -Severity $hit.Severity -Groups $hit.ConflictingGroups `
+
+        $rule = $approvedRules[$hit.RuleId.Trim()]
+        $source = $identities[$hit.EmployeeId]
+        $pair = Get-EvidenceGroupSet $hit.ConflictingGroups
+        if ($pair.Count -ne 2 -or !$pair.SetEquals($rule.Groups) -or !$pair.IsSubsetOf($source.ActualGroups) -or
+            $hit.Severity -isnot [string] -or !$comparer.Equals($rule.Severity, $hit.Severity)) {
+            throw 'Conflict evidence does not match the rule and observed memberships.'
+        }
+        New-ReportFinding -EmployeeId $source.EmployeeId -Category SeparationOfDuties -Finding SOD_VIOLATION `
+            -RuleId $rule.RuleId -Severity $hit.Severity -Groups $rule.Groups.Clone() `
             -Action 'Investigate the conflicting duties with both process owners and review assignment history.'
     }
 }
@@ -237,10 +329,20 @@ function Get-ReportSummary {
 try {
     $stage = 'source validation, baseline checks and reconciliation'
     $snapshot = Read-ReportSnapshot
+    # Anchor evidence checks to the captured policy bytes before passing the
+    # snapshot to either detector. A detector cannot approve its own policy.
+    $approvedRules = Read-ConflictPolicyIndex $snapshot.ConflictPolicy
+    $privileged = [HashSet[string]]::new($comparer)
+    foreach ($name in [JsonSerializer]::Deserialize($snapshot.PrivilegedPolicy, [string[]])) {
+        if ([string]::IsNullOrWhiteSpace($name)) { throw 'Invalid privileged group.' }
+        [void]$privileged.Add($name.Trim())
+    }
     $stage = 'identity exception detection'
-    $privileged = $null
-    $exceptions = @(& (Join-Path $PSScriptRoot 'Find-IdentityExceptions.ps1') -Snapshot $snapshot -PrivilegedGroups ([ref]$privileged))
-    if ($privileged -isnot [HashSet[string]] -or !$privileged.Count) { throw 'Missing policy.' }
+    $reportedPolicy = $null
+    $exceptions = @(& (Join-Path $PSScriptRoot 'Find-IdentityExceptions.ps1') -Snapshot $snapshot -PrivilegedGroups ([ref]$reportedPolicy))
+    if ($reportedPolicy -isnot [HashSet[string]] -or !$privileged.Count -or !$privileged.SetEquals($reportedPolicy)) {
+        throw 'Missing or inconsistent privilege policy.'
+    }
     $stage = 'access conflict detection'
     $completed = $false
     $conflicts = @(& (Join-Path $PSScriptRoot 'Find-AccessConflicts.ps1') -Snapshot $snapshot -Completed ([ref]$completed))

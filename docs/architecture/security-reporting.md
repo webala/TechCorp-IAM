@@ -33,7 +33,9 @@ flowchart TD
     E --> G
     C --> G
     G -->|No| Stop
-    G -->|Yes| F{"Normalised finding IDs unique?"}
+    G -->|Yes| D{"Detector evidence agrees with snapshot and policy?"}
+    D -->|No| Stop
+    D -->|Yes| F{"Normalised finding IDs unique?"}
     F -->|No| Stop
     F -->|Yes| H["Summarise findings and highest risk per identity"]
     H --> U{"Source hashes unchanged?"}
@@ -44,6 +46,26 @@ flowchart TD
 The report captures the source data in memory. The [reconciliation engine](identity-reconciliation.md) builds the membership index once. The [exception detector](identity-exceptions.md) and [conflict detector](access-conflicts.md) consume the same employee results and directory-only records. Sharing these results avoids two additional comparisons and prevents the detectors from independently reading different exports. The trade-off is memory for the captured files, comparison results and findings.
 
 Each unresolved or directory-only identity must have exactly one final exception. The exception detector also returns the validated privileged group set. The conflict detector signals completion even when it finds no violations. The engine checks source fingerprints again before accepting the report. A baseline mismatch, failed control, duplicate finding ID or inconsistent snapshot invalidates the run. Never interpret a failed run as zero findings or carry forward yesterday's compliance rate.
+
+### Evidence checks before publication
+
+A control can finish successfully and still supply contradictory evidence. Before calling the detectors, the report builds its own lookup of approved SoD rules and privileged groups from the captured policy contents. It checks the privilege list returned by the exception detector against that independent set. The report then indexes the existing reconciliation results by employee ID to verify findings without running reconciliation again.
+
+| Evidence | What must agree |
+| --- | --- |
+| Termination | The employee must be pending termination review. `TERMINATED_NO_GROUP_ACCESS` requires zero observed groups. `TERMINATED_WITH_ACCESS` requires at least one. |
+| Directory-only identity | Only an ID absent from HR and present in the directory-only results can receive `ORPHANED_IDENTITY`. |
+| HR data quality | `UNKNOWN_ROLE` and `INVALID_STATUS` must match the reason the engine skipped the employee. |
+| Exception risk | Employment status and observed groups must match the snapshot. Privileged groups must match the policy's intersection with those memberships. Severity and the investigation flag must agree with the classification. |
+| SoD violation | The rule ID must identify a configured rule with the reported severity. Both groups must be non-blank strings, distinct after normalisation, observed on the same identity and equal to the rule's pair. |
+
+For example, `EMP004` retains `SG-IT-Admins`. If a detector labels this employee as having no group access, accepting its Informational rating could hide a Critical exposure. Likewise, a pair of blank or null values has length two but cannot establish a conflict. Either contradiction stops the run. No partial findings or successful report are returned.
+
+The exception detector copies the observed group array into each result. Changing an element in that result therefore leaves the original group evidence intact. For accepted findings, the report uses the snapshot's group names for exceptions and the policy's pair in its configured order for SoD violations.
+
+These checks guard against inconsistent output from trusted local components. They do not sandbox the detectors or independently detect every omitted conflict. A detector that reports successful completion but silently skips a matching pair can still understate risk. The [full-scan comparison test](../../tests/pester/integration/Find-AccessConflicts.Tests.ps1) checks for this on synthetic inputs.
+
+If this check fails, preserve the source snapshots and policy revision for authorised review. Compare the detector output with the affected identity and rule in an isolated environment. Correct the source or component responsible and rerun the full assessment before using its metrics. The report performs no remediation.
 
 ### Baseline and ownership
 
@@ -167,4 +189,4 @@ foreach ($name in 'report.json', 'findings.csv') {
 
 **Analyst action.** Start with the highest-risk identities and investigate each finding separately. Confirm current grants with directory and application owners, resolve uncertain employment records with HR and escalate unexplained privileged access to security. Obtain approval before changing access. Verify the outcome against fresh exports and compare stable IDs across runs.
 
-The [report tests](../../tests/New-IdentitySecurityReport.Tests.ps1) use isolated synthetic fixtures to check one reconciliation per run, stable IDs, risk totals, export types, spreadsheet safety and failures such as changed policies or an interrupted detector.
+The [report tests](../../tests/pester/integration/New-IdentitySecurityReport.Tests.ps1) and [export tests](../../tests/pester/integration/Export-IdentityReport.Tests.ps1) cover reconciliation reuse, stable IDs, risk totals, export formats and spreadsheet safety. The [security regressions](../../tests/pester/regression/SecurityRegressions.Tests.ps1) check that invalid inputs and contradictory detector output stop publication.

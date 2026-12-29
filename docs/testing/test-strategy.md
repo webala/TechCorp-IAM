@@ -13,7 +13,7 @@ Use PowerShell 7.4 or later with **Pester 6.3.0**. The [environment checks](../.
 ./tests/Invoke-IdentityTests.ps1 -ExportResults
 ```
 
-The [runner](../../tests/Invoke-IdentityTests.ps1) resolves the suite relative to its own location. Its default scope is [tests/pester](../../tests/pester), including open security regressions. The earlier standalone harnesses remain under `tests/` for comparison. Point Pester at `tests/pester` to avoid running the old scripts during discovery.
+The [runner](../../tests/Invoke-IdentityTests.ps1) resolves the suite relative to its own location. Its default scope is [tests/pester](../../tests/pester), including the security regressions. The earlier standalone harnesses remain under `tests/` for comparison. Point Pester at `tests/pester` to avoid running the old scripts during discovery.
 
 For interactive investigation, use the same pinned version and choose a scope.
 
@@ -25,7 +25,7 @@ Invoke-Pester -Path ./tests/pester -TagFilter SecurityRegression -Output Detaile
 Invoke-Pester -Path ./tests/pester -ExcludeTagFilter SecurityRegression -Output Detailed
 ```
 
-The exclusion filter helps isolate unexpected breakage while working on known defects. A passing filtered run leaves those defects unassessed. Use the full suite for release decisions. Use `-TagFilter Unit`, `Integration`, `Negative` or `Regression` to select tests by purpose. The integration directory also holds isolated CSV projection tests, and the environment file contains process-level runner checks, so directory and tag counts can differ.
+Use the exclusion filter only to diagnose whether a failure also affects other controls. Use the full suite for release decisions. Use `-TagFilter Unit`, `Integration`, `Negative` or `Regression` to select tests by purpose. The integration directory also holds isolated CSV projection tests, and the environment file contains process-level runner checks, so directory and tag counts can differ.
 
 ## Test boundaries
 
@@ -93,12 +93,19 @@ The [security regression tests](../../tests/pester/regression/SecurityRegression
 | Test | Finding | Isolated fault | Required outcome |
 | --- | --- | --- | --- |
 | RPT-027 | SEC-026-001 · High | A two-column membership export has a third field containing an administrator group. The row count stays unchanged. | Reject the malformed record before CSV conversion can discard the field. Preserve support for valid quoted commas. |
-| RPT-028 | SEC-026-002 · High | A detector claims `TERMINATED_NO_GROUP_ACCESS` while reporting a retained group. | Reject the contradiction between the classification and observed evidence. |
-| RPT-029 | SEC-026-003 · Medium | A detector supplies two blank or null conflict group entries. | Reject unusable group evidence even though the array has two elements. |
+| RPT-028 | SEC-026-002 · High | A detector claims `TERMINATED_NO_GROUP_ACCESS` while reporting a retained group. | Verify the classification, status, memberships and privileged subset against the snapshot. Check the resulting severity and investigation flag. |
+| RPT-029 | SEC-026-003 · Medium | A detector supplies two blank or null conflict group entries. | Require two distinct observed group names and check both the pair and severity against the rule ID. |
+| RPT-030 | SEC-026-004 · High | The role policy contains a repeated key and the test baseline matches that policy. | Reject exact, JSON-escaped and case- or whitespace-equivalent duplicates. |
 
-The initial three defect categories produce four regression cases because RPT-029 checks blank and null values separately. All four cases should remain visible in the full suite while the defects are open.
+### How the failures were reproduced
 
-SEC-026-004 concerns duplicate role mapping properties in a policy with a matching fingerprint. Its correction is deferred. Track this separately from duplicate properties in SoD rules. Policy approval alone cannot establish unambiguous parsing.
+The original three defect categories produced four failures because RPT-029 checks blank and null entries separately. Before the fixes, each of those four cases published one run directory when the safe result was zero. The unchanged control fixture first returned nine findings, including two Critical identities. This established that a valid run could complete before injecting each fault.
+
+RPT-027 preserves the source row count while changing one membership record. The [ingestion checks](../architecture/identity-reconciliation.md#why-record-width-matters) must detect the unexpected field before it disappears. RPT-028 and RPT-029 replace detector entry points only in a disposable copy. Each wrapper runs the original detection logic, then alters a returned finding. The [report checks](../architecture/security-reporting.md#evidence-checks-before-publication) must reject the inconsistent evidence during finding validation. A missing script, an unrelated exception or a baseline error cannot satisfy those detector tests.
+
+The expanded tests include an in-place change to an exception's group array. If a detector shares this array with the reconciliation record, the change can corrupt the very evidence used to check it. Another case changes both the detector's privilege list and the corresponding severity. The report must reject the substituted policy even when the two outputs agree. A separate SoD case assigns a valid pair to the wrong identity. This isolates a membership discrepancy even though the rule and group names are valid.
+
+RPT-030 writes duplicate role properties as raw JSON so the test harness preserves both definitions. The fixture then records a matching policy fingerprint. This ensures the [role parser](../architecture/identity-reconciliation.md#why-role-names-must-be-unique) has to detect the duplicate. A baseline mismatch would stop the run too early to exercise that check.
 
 For each correction, first confirm that the failing case reached the intended fault. A setup exception is a different failure. Retain the same assertion, apply the correction, rerun the regression filter and then run the full suite. Record the before-and-after results without including sensitive reports in logs.
 
@@ -126,7 +133,20 @@ Exit code 0 requires at least one selected test and all selected tests passing. 
 
 Coverage depends on the source paths that Pester instruments. An executed file in a temporary fixture and the original file in `scripts/` have different paths even when their bytes match. Inspect the files and covered statements in the XML before drawing conclusions. A passing integration test can exercise a copied script without recording any hits against the original path.
 
-### First measured run
+### Verification after the evidence validation fixes
+
+The original four failures now pass under the same publication assertions. Before the fixes, a focused run of the expanded ingestion and regression cases produced 27 failures. A further test reproduced an incorrect publication after a detector substituted its own privilege list. All 52 of these focused cases now pass.
+
+| Check | Result |
+| --- | --- |
+| Security regressions | 24 passed, including 1 malformed CSV, 12 exception, 8 SoD and 3 duplicate role cases |
+| Full suite | 184 passed, 0 failed, 0 skipped, exit code 0 |
+| Commands covered | 694 of 784 (88.52%) across six scripts |
+| Lines covered | 541 of 572 (94.58%) |
+
+The tests ran under PowerShell 7.6.6 and Pester 6.3.0 on macOS. The detector fault tests still run copied scripts in `TestDrive`. The duplicate role cases also run the installed report against an isolated data directory through `-ProjectRoot`, so the present regression filter can record hits against original files. The earlier zero-hit experiment below describes the original four copy-only cases.
+
+### Historical baseline before the security fixes
 
 With PowerShell 7.6.6 and Pester 6.3.0 on macOS, all 156 cases had distinct names in NUnit XML. There were no skipped tests, setup failures or discovery failures.
 
@@ -148,8 +168,8 @@ Two runs used the same six source files under `scripts/*.ps1`. Running only the 
 | New-IdentitySecurityReport.ps1 | 217 / 246 | 176 / 181 |
 | Export-IdentityReport.ps1 | 72 / 83 | 52 / 57 |
 
-These measurements exclude code executed only through the copied paths, including deliberate detector faults. Windows ACL creation also remains unverified on macOS. The four failures all published a report inside a disposable fixture when the required outcome was rejection. The 80% target is advisory. A security failure still produces a non-zero exit code.
+These historical measurements exclude code executed only through the copied paths, including deliberate detector faults. Windows ACL creation also remains unverified on macOS. A security failure still produces a non-zero exit code.
 
-Use 80% measurable coverage as an initial learning target. Separately account for every identified critical decision, all documented rejection cases and the three regression categories above. A high percentage cannot establish the correctness of the policy or replace a failing regression. Extracting reusable functions for decisions such as severity precedence would let tests supply synthetic arguments directly while instrumenting the actual source file.
+Use 80% measurable coverage as an initial learning target. Separately account for every identified critical decision, all documented rejection cases and each regression category above. A high percentage cannot establish the correctness of the policy or replace a failing regression. Extracting reusable functions for decisions such as severity precedence would let tests supply synthetic arguments directly while instrumenting the actual source file.
 
 For Pester's execution options, see the [Invoke-Pester reference](https://pester.dev/docs/commands/Invoke-Pester), [configuration guide](https://pester.dev/docs/usage/configuration) and [code coverage guide](https://pester.dev/docs/usage/code-coverage).

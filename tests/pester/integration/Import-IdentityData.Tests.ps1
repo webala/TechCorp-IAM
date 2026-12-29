@@ -82,4 +82,37 @@ Describe 'Identity ingestion' -Tag Integration {
         Set-TestMemberships $f @{E1=' '}
         { & $implementation -SourceText (Get-TestSourceText $f) } | Should-Throw '*GroupName*'
     }
+    It 'IMP-016 rejects <Case> before returning data' -Tag Negative -ForEach @(
+        @{Case='an extra HR field';File='employees.csv';Csv="EmployeeId,DisplayName,Department,JobRole,Status`nE1,Test,Lab,Reader,Active,Other"}
+        @{Case='a short membership row';File='memberships.csv';Csv="EmployeeId,GroupName`nE1"}
+        @{Case='an extra trailing field';File='memberships.csv';Csv="EmployeeId,GroupName`nE1,Read,"}
+        @{Case='an unexpected header';File='memberships.csv';Csv="EmployeeId,GroupName,Extra`nE1,Read,Admin"}
+        @{Case='a duplicate header';File='memberships.csv';Csv="EmployeeId,GroupName,groupname`nE1,Read,Admin"}
+        @{Case='an open quote';File='memberships.csv';Csv="EmployeeId,GroupName`nE1,`"Read"}
+    ) {
+        Write-FixtureData $f $File $Csv
+        $source = Get-TestSourceText $f
+        { & $implementation -SourceText $source } | Should-Throw "*$File*"
+    }
+    It 'IMP-017 the standalone reader rejects extra membership fields too' -Tag Negative {
+        $copy = New-IdentityTestFixture -CopyScripts
+        Write-FixtureData $copy memberships.csv "EmployeeId,GroupName`nE1,Read,Admin"
+        { & "$($copy.Scripts)/Import-IdentityData.ps1" } | Should-Throw '*memberships.csv*'
+    }
+    It 'IMP-018 accepts reordered headers and quoted commas, escaped quotes and embedded newlines' {
+        Write-FixtureData $f employees.csv @'
+Status,EmployeeId,DisplayName,JobRole,Department
+Active,E1,"Last, ""Alias""
+First",Reader,Lab
+'@
+        Write-FixtureData $f memberships.csv @'
+GroupName,EmployeeId
+"Read, Write",E1
+'@
+        $source = & $implementation -SourceText (Get-TestSourceText $f)
+        $source.Employees.Count | Should-Be 1
+        $source.Employees[0].DisplayName | Should-MatchString 'Last, "Alias"\r?\nFirst'
+        $source.Memberships[0].EmployeeId | Should-Be 'E1'
+        $source.Memberships[0].GroupName | Should-Be 'Read, Write'
+    }
 }
