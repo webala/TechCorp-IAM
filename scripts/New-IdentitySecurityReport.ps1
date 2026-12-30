@@ -87,18 +87,31 @@ function Read-ReportSnapshot {
         }
     }
 
-    $counts = $null
-    $groupIndex = $null
+    # Validate the captured inputs before invoking reconciliation or either detector.
+    $counts = @{ EmployeeCount = $baseline.EmployeeCount; MembershipCount = $baseline.MembershipCount }
+    $data = & (Join-Path $PSScriptRoot 'Import-IdentityData.ps1') -SourceText $text `
+        -ReportCounts $counts -AllowEmptyRoleGroups
+    $approvedRules = [Dictionary[string,object]]::new($comparer)
+    foreach ($rule in $data.ConflictRules) { $approvedRules.Add($rule.RuleId, $rule) }
+
+    # Keep the privilege set, conflict rules, catalogue and hashes outside the comparison input.
+    $comparison = [pscustomobject]@{
+        PSTypeName = 'TechCorp.ReconciliationInput'
+        Employees = $data.Employees
+        Memberships = $data.Memberships
+        RoleMappings = $data.RoleMappings
+    }
     $directoryOnly = $null
-    $employees = @(& (Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1') -SourceText $text `
-        -SourceCounts ([ref]$counts) -DirectoryOnly ([ref]$directoryOnly) -GroupIndex ([ref]$groupIndex))
-    if ($counts.EmployeeCount -ne $baseline.EmployeeCount -or $counts.MembershipCount -ne $baseline.MembershipCount -or
-        $employees.Count -ne $baseline.EmployeeCount -or $directoryOnly -isnot [array]) {
-        throw 'Incomplete source or comparison.'
+    $employees = @(& (Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1') `
+        -Snapshot $comparison -DirectoryOnly ([ref]$directoryOnly))
+    if ($employees.Count -ne $baseline.EmployeeCount -or $directoryOnly -isnot [array]) {
+        throw 'Incomplete comparison.'
     }
     [pscustomobject]@{
         Employees = $employees
-        GroupIndex = $groupIndex
+        GroupIndex = $data.GroupIndex
+        ApprovedRules = $approvedRules
+        PrivilegedGroups = $data.PrivilegedGroups
         DirectoryOnly = $directoryOnly
         PrivilegedPolicy = $text['privileged-groups.json']
         ConflictPolicy = $text['sod-rules.json']
@@ -190,36 +203,6 @@ function Get-EvidenceGroupSet {
         }
     }
     return ,$set
-}
-
-function Read-ConflictPolicyIndex {
-    param([string]$Json, $GroupIndex)
-    # Share the field allowlist with the detector. Independently look up the approved pair
-    # and severity from the captured policy, without rescanning any memberships.
-    $index = [Dictionary[string,object]]::new($comparer)
-    $document = [JsonDocument]::Parse($Json, [JsonDocumentOptions]::new())
-    try {
-        $number = 0
-        foreach ($rule in $document.RootElement.EnumerateArray()) {
-            $number++
-            $fields = Get-ConflictRuleFields $rule $number
-            $id = $fields['RuleId'].GetString().Trim()
-            $pair = [string[]]@(
-                foreach ($group in $fields['ConflictingGroups'].EnumerateArray()) {
-                    $name = $group.GetString()
-                    Assert-PolicyGroup $GroupIndex $name 'sod-rules.json'
-                    $name.Trim()
-                }
-            )
-            $index.Add($id, [pscustomobject]@{
-                RuleId = $id
-                Groups = $pair
-                Severity = $fields['Severity'].GetString().Trim()
-            })
-        }
-    }
-    finally { $document.Dispose() }
-    return $index
 }
 
 function Assert-ExceptionEvidence {
@@ -384,12 +367,8 @@ try {
     $snapshot = Read-ReportSnapshot
     # The report owns this reference for validation, aggregation and rehashing.
     # Build each transient input at the call site only when its detector runs.
-    $approvedRules = Read-ConflictPolicyIndex $snapshot.ConflictPolicy $snapshot.GroupIndex
-    $privileged = [HashSet[string]]::new($comparer)
-    foreach ($name in [JsonSerializer]::Deserialize($snapshot.PrivilegedPolicy, [string[]])) {
-        Assert-PolicyGroup $snapshot.GroupIndex $name 'privileged-groups.json'
-        [void]$privileged.Add($name.Trim())
-    }
+    $approvedRules = $snapshot.ApprovedRules
+    $privileged = $snapshot.PrivilegedGroups
     $stage = 'identity exception detection'
     $reportedPolicy = $null
     $exceptions = @(& (Join-Path $PSScriptRoot 'Find-IdentityExceptions.ps1') `

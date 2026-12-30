@@ -36,26 +36,10 @@ else {
 }
 
 # Validate the policy before reporting so missing configuration cannot lower severity.
-$policyPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'data/privileged-groups.json'
-try {
-    $json = if ($null -ne $Snapshot) { $Snapshot.PrivilegedPolicy }
-            else { Get-Content -LiteralPath $policyPath -Raw -Encoding utf8 }
-    $names = [System.Text.Json.JsonSerializer]::Deserialize([string]$json, [string[]])
-}
-catch {
-    throw 'Cannot read privileged-groups.json. Check the file and its JSON syntax.'
-}
-if ($names -isnot [array] -or $names.Count -eq 0) {
-    throw 'privileged-groups.json must contain a non-empty array of group names.'
-}
-$privileged = [HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($name in $names) {
-    if ($name -isnot [string] -or [string]::IsNullOrWhiteSpace($name)) {
-        throw 'Each privileged group must be a non-empty string.'
-    }
-    Assert-PolicyGroup $groupIndex $name 'privileged-groups.json'
-    [void]$privileged.Add($name.Trim())
-}
+$json = if ($null -ne $Snapshot) { $Snapshot.PrivilegedPolicy }
+        else { Read-StandalonePolicy 'privileged-groups.json' }
+$privileged = Read-PrivilegedGroups -Json $json
+Assert-PolicyReferences -Index $groupIndex -PrivilegedGroups $privileged
 
 function New-IdentityException {
     param($Identity, [string]$Finding)

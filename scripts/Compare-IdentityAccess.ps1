@@ -10,7 +10,9 @@ using namespace System.Collections.Generic
 .PARAMETER DirectoryOnly
     Optional reference to receive directory-only identities.
 .PARAMETER SourceText
-    File contents captured by the report for one consistent import.
+    Source contents to import and validate instead of reading local files.
+.PARAMETER Snapshot
+    Trusted in-process projection of the report's validated identity inputs.
 .PARAMETER SourceCounts
     Return validated row counts before membership deduplication.
 .PARAMETER GroupIndex
@@ -19,13 +21,25 @@ using namespace System.Collections.Generic
     $unmatched = $null
     $results = @(./scripts/Compare-IdentityAccess.ps1 -DirectoryOnly ([ref]$unmatched))
 #>
-[CmdletBinding()]
-param([ref]$DirectoryOnly, [hashtable]$SourceText, [ref]$SourceCounts, [ref]$GroupIndex)
+[CmdletBinding(DefaultParameterSetName='Import')]
+param(
+    [ref]$DirectoryOnly,
+    [Parameter(ParameterSetName='Import')][hashtable]$SourceText,
+    [Parameter(ParameterSetName='Import')][ref]$SourceCounts,
+    [Parameter(ParameterSetName='Import')][ref]$GroupIndex,
+    [Parameter(ParameterSetName='Report', Mandatory, DontShow)]
+    [PSTypeName('TechCorp.ReconciliationInput')][pscustomobject]$Snapshot
+)
 
 $ErrorActionPreference = 'Stop'
 if ($null -ne $DirectoryOnly) { $DirectoryOnly.Value = $null }
 if ($null -ne $GroupIndex) { $GroupIndex.Value = $null }
-$data = & (Join-Path $PSScriptRoot 'Import-IdentityData.ps1') -AllowEmptyRoleGroups -SourceText $SourceText
+if ($PSCmdlet.ParameterSetName -eq 'Report') {
+    $data = $Snapshot
+}
+else {
+    $data = & (Join-Path $PSScriptRoot 'Import-IdentityData.ps1') -AllowEmptyRoleGroups -SourceText $SourceText
+}
 if ($null -ne $SourceCounts) {
     $SourceCounts.Value = @{ EmployeeCount = $data.Employees.Count; MembershipCount = $data.Memberships.Count }
 }

@@ -20,15 +20,18 @@ $report.IdentityRisk | Where-Object EmployeeId -eq 'EMP006'
 
 ```mermaid
 flowchart TD
-    S["HR and directory exports, group catalogue and three policies"] --> V{"Baseline and policy hashes valid?"}
-    B["Reviewed report baseline"] --> V
+    S["Capture all seven files and hash their bytes"] --> V{"Baseline valid and four policy hashes approved?"}
     V -->|No| Stop["Stop without publishing a report"]
-    V -->|Yes| R["Reconcile once and retain directory-only identities"]
-    R --> T{"Catalogue, role references and row counts valid?"}
+    V -->|Yes| T{"Identity inputs valid and row totals match?"}
     T -->|No| Stop
-    T -->|Yes| P{"All privileged and SoD references active?"}
+    T -->|Yes| Cat{"Captured catalogue parses and passes validation?"}
+    Cat -->|No| Stop
+    Cat -->|Yes| P{"Role, privilege and SoD structures valid?"}
     P -->|No| Stop
-    P -->|Yes| Ref[("Report-owned reconciliation results, policies and hashes")]
+    P -->|Yes| A{"Every policy reference resolves to one active group?"}
+    A -->|No| Stop
+    A -->|Yes| R["Reconcile once and retain directory-only identities"]
+    R --> Ref[("Report-owned reconciliation results, policies and hashes")]
     Ref --> E["Copy review records and directory-only IDs with privilege policy"]
     E --> Ex{"Exception detection complete and privilege set correct?"}
     Ex -->|No| Stop
@@ -43,18 +46,24 @@ flowchart TD
     F -->|No| Stop
     F -->|Yes| H["Summarise findings, compliance and highest risk"]
     Ref -->|Original compliance decisions| H
-    H --> U{"Source hashes unchanged?"}
+    H --> U{"All seven source hashes unchanged?"}
     U -->|No| Stop
     U -->|Yes| O["Optionally export files and return report"]
 ```
 
-The [reconciliation engine](identity-reconciliation.md) builds the membership index once. The reporting engine keeps the result as its reference for access drift, validation, compliance totals and report generation. It supplies each detector with a projection, a new set of records containing only the fields that detector uses.
+### Policy integrity and correctness
+
+**Integrity.** The report captures seven files for processing. It compares four SHA-256 fingerprints against `PolicySha256` and checks the two CSV row counts against the baseline. Before publication it rechecks all seven files against their captured hashes, including `employees.csv`, `memberships.csv` and `report-baseline.json`. An assessment never updates the baseline.
+
+**Correctness.** After the integrity checks, the importer parses the captured catalogue once. The [shared policy validators](../../scripts/GroupPolicy.ps1) check the structure of all three policies, then resolve every group name against the read-only catalogue index. Standalone runs and reports both reject malformed UTF-8 in policy files. Substituting a replacement character could accidentally match a different group. An approved SoD rule can still contain an unsupported `Enabled` field or name a retired group. Either error stops the assessment before reconciliation or detector calls. The [policy order tests](../../tests/pester/regression/ReportPolicyOrder.Tests.ps1) exercise this boundary with synthetic inputs.
+
+The [reconciliation engine](identity-reconciliation.md) receives only validated employee records, memberships and role mappings. It builds the membership index once. The reporting engine keeps the result as its reference for access drift, validation, compliance totals and report generation. It supplies each detector with a projection, a new set of records containing only the fields that detector uses.
 
 Each unresolved or directory-only identity must have exactly one final exception. The exception detector also returns the validated privileged group set. The conflict detector signals completion even when it finds no violations. The engine checks source fingerprints again before accepting the report. A baseline mismatch, failed control, duplicate finding ID or inconsistent snapshot invalidates the run. Never interpret a failed run as zero findings or carry forward yesterday's compliance rate.
 
 ### Detector inputs and ownership
 
-The two `-Snapshot` arguments come from the same reconciliation. Both contain `GroupIndex`, a read-only map of display names to lifecycle states built once from the captured [catalogue](group-catalog.md#policy-group-references). The detectors receive no catalogue owner or ID fields. `New-ExceptionDetectorInput` and `New-ConflictDetectorInput` each create separate employee and directory-only collections. The report builds the conflict input directly from its reference after exception detection succeeds. An edit to an exception record cannot change the conflict detector's view.
+The two detector snapshots come from the same reconciliation. Each detector validates its own captured policy with the shared validators and the read-only index. Neither reopens the catalogue. Both contain `GroupIndex`, a read-only map of display names to lifecycle states built once from the captured [catalogue](group-catalog.md#policy-group-references). The detectors receive no catalogue owner or ID fields. `New-ExceptionDetectorInput` and `New-ConflictDetectorInput` each create separate employee and directory-only collections. The report builds the conflict input directly from its reference after exception detection succeeds. An edit to an exception record cannot change the conflict detector's view.
 
 | Consumer | Employee records | Directory-only records | Policy |
 | --- | --- | --- | --- |
@@ -69,7 +78,7 @@ The extra work grows linearly with the identities examined and the membership en
 
 ### Evidence checks before publication
 
-A control can finish successfully and still supply contradictory evidence. Before calling the detectors, the report builds its own lookup of approved SoD rules and privileged groups from the captured policy contents. It independently checks every referenced name against the group index, even for groups with no observed memberships. It checks the privilege list returned by the exception detector against that independent set. The report then indexes the existing reconciliation results by employee ID to verify findings without running reconciliation again.
+A control can finish successfully and still supply contradictory evidence. Before reconciliation, the report retains its own lookup of validated SoD rules and privileged groups. Every referenced name is checked against the group index, even for groups with no observed memberships. It checks the privilege list returned by the exception detector against that independent set. The report then indexes the existing reconciliation results by employee ID to verify findings without running reconciliation again.
 
 | Evidence | What must agree |
 | --- | --- |
@@ -110,7 +119,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath @(
 ) | Select-Object Path, Hash
 ```
 
-Matching totals cannot detect an equally sized set of substituted records or a stale export. Stable file hashes during the run cannot establish that HR and the directory exported at the same time. Protect the approved baseline independently because someone who can replace both a policy and its expected hash can conceal a change.
+Matching totals cannot detect an equally sized set of substituted records or a stale export. Stable file hashes during the run cannot establish that HR and the directory exported at the same time. Someone who can replace both a policy and its expected fingerprint can make an unauthorised change pass the integrity check. [RISK-007](../security/risk-register.md#risk-007) remains open. Protect the approval reference independently of the working files.
 
 ## Findings and identity risk
 

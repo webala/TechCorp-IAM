@@ -50,7 +50,8 @@ flowchart TD
     Operator["Operator and installed scripts"] -->|TB3 workspace and format| Read["Read seven files and check policy hashes against baseline"]
     CSV --> Read
     POL --> Read
-    Read --> Compare["Validate group references, reconcile once and verify counts"]
+    Read --> Validate["Validate row counts, catalogue, policy structures and group references"]
+    Validate --> Compare["Reconcile once"]
     Compare --> Snap[("Report-owned snapshot and source hashes")]
     Snap --> ExInput["Copy unresolved and directory-only records with privilege policy"]
     Snap --> SoDInput["Copy IDs and observed groups for all identities with SoD policy"]
@@ -67,6 +68,7 @@ flowchart TD
     Return -->|TB6| Analyst["Analyst and evidence consumers"]
     Store -->|TB6| Analyst
     Read -.-> Fail["On error stop without returning a successful report"]
+    Validate -.-> Fail
     Compare -.-> Fail
     ExInput -.-> Fail
     SoDInput -.-> Fail
@@ -94,7 +96,7 @@ Dotted paths represent detected failures. The exporter attempts to remove its pe
 
 | Stage | Behaviour visible in the implementation | Evidence to review |
 | --- | --- | --- |
-| Input gate | Strict UTF-8 decoding, path and link checks, positive baseline counts, three pinned policy hashes, exact CSV columns and logical field counts, unique employee IDs and unambiguous role keys. | [Importer](../../scripts/Import-IdentityData.ps1), [ingestion tests](../../tests/pester/integration/Import-IdentityData.Tests.ps1), [report tests](../../tests/pester/integration/New-IdentitySecurityReport.Tests.ps1) RPT-011 through RPT-014 |
+| Input gate | Strict UTF-8 decoding, path and link checks, positive baseline counts, four pinned policy hashes, exact CSV columns and logical field counts, unique employee IDs and unambiguous role keys. | [Importer](../../scripts/Import-IdentityData.ps1), [ingestion tests](../../tests/pester/integration/Import-IdentityData.Tests.ps1), [report tests](../../tests/pester/integration/New-IdentitySecurityReport.Tests.ps1) RPT-011 through RPT-014 |
 | Reconciliation | Trimmed, case-insensitive set comparison. Retains directory-only IDs. Invalid status, termination and unknown roles leave compliance undecided. | [Comparison](../../scripts/Compare-IdentityAccess.ps1), [reconciliation design](../architecture/identity-reconciliation.md) |
 | Detector inputs | The engine creates separate records and copies the nested arrays each detector needs. It keeps source fingerprints and compliance calculations under its control. | [Input contracts](../architecture/security-reporting.md#detector-inputs-and-ownership), [isolation tests](../../tests/pester/regression/DetectorIsolation.Tests.ps1) |
 | Detectors | [Exception detection](../../scripts/Find-IdentityExceptions.ps1) copies actual groups. [Conflict detection](../../scripts/Find-AccessConflicts.ps1) validates all rules, indexes both groups and checks actual memberships across identity states. | [Exception tests](../../tests/pester/integration/Find-IdentityExceptions.Tests.ps1), [conflict tests](../../tests/pester/integration/Find-AccessConflicts.Tests.ps1) including full-scan comparison SOD-T22 |

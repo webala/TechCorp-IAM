@@ -46,11 +46,11 @@ flowchart TD
     Validate -->|Yes| Review
 ```
 
-The diagram shows data flow. When an analyst runs [Find-IdentityExceptions.ps1](../../scripts/Find-IdentityExceptions.ps1) directly, it runs the comparison once and uses the returned `-GroupIndex` reference to validate the privileged policy. The [security report](security-reporting.md#detector-inputs-and-ownership) runs the comparison once, retains the reference results and builds a separate set of records for each detector.
+The diagram shows data flow. When an analyst runs [Find-IdentityExceptions.ps1](../../scripts/Find-IdentityExceptions.ps1) directly, it runs the comparison once and uses the returned `-GroupIndex` reference to validate the privileged policy. The [security report](security-reporting.md#policy-integrity-and-correctness) checks all three policies and their group references before invoking the comparison once. It retains the reference results and builds a separate set of records for each detector.
 
 ## Data ingestion and validation
 
-[Import-IdentityData.ps1](../../scripts/Import-IdentityData.ps1) reads UTF-8 files from the project's data directory or accepts the report's captured contents through `-SourceText`. Both paths use the same CSV parser. The importer returns one object with `Employees` and `Memberships` arrays, a `RoleMappings` dictionary and a read-only `GroupIndex` mapping display names to statuses. A one-row CSV still produces an array.
+[Import-IdentityData.ps1](../../scripts/Import-IdentityData.ps1) reads UTF-8 files from the project's data directory or accepts the report's captured contents through `-SourceText`. Both paths use the same CSV parser. The importer returns one object with `Employees` and `Memberships` arrays, a `RoleMappings` dictionary and a read-only `GroupIndex` mapping display names to statuses. A one-row CSV still produces an array. In report mode, `-ReportCounts` supplies the reviewed row totals. The importer also returns the validated privilege set and SoD rules to the report. The comparison’s `-Snapshot` parameter is reserved for the trusted in-process projection. Its type name identifies the expected data shape and cannot authenticate a caller.
 
 | Input | Validation rules |
 | --- | --- |

@@ -6,6 +6,9 @@
     Accept an explicit [] as a known role with no expected groups.
 .PARAMETER SourceText
     In-memory file contents captured by the security report. Apply the same validation.
+.PARAMETER ReportCounts
+    Report mode. Check the captured CSV totals and validate all three captured policies.
+    Without this parameter, only role mappings are required for standalone reconciliation.
 .EXAMPLE
     $data = & ./scripts/Import-IdentityData.ps1
     $data.Employees.Count
@@ -13,11 +16,16 @@
     $data.RoleMappings['FinanceManager']
 #>
 [CmdletBinding()]
-param([switch]$AllowEmptyRoleGroups, [hashtable]$SourceText)
+param(
+    [switch]$AllowEmptyRoleGroups,
+    [hashtable]$SourceText,
+    [ValidateNotNull()][hashtable]$ReportCounts
+)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GroupPolicy.ps1')
-$groupIndex = Get-PolicyGroupIndex -SourceText $SourceText
+$forReport = $PSBoundParameters.ContainsKey('ReportCounts')
+if ($forReport -and $null -eq $SourceText) { throw 'Report validation requires captured inputs.' }
 $dataFolder = Join-Path (Split-Path -Parent $PSScriptRoot) 'data'
 
 function Import-IdentityCsv {
@@ -82,51 +90,32 @@ foreach ($employee in $employees) {
     $seenIds[$id] = $true
 }
 
-try {
-    $json = if ($null -ne $SourceText) { $SourceText['role-mappings.json'] }
-            else { Get-Content -LiteralPath (Join-Path $dataFolder 'role-mappings.json') -Raw -Encoding utf8 -ErrorAction Stop }
-    $document = [System.Text.Json.JsonDocument]::Parse([string]$json, [System.Text.Json.JsonDocumentOptions]::new())
-}
-catch {
-    throw 'Cannot import role-mappings.json. Check the file and its JSON syntax.'
+if ($forReport -and ($employees.Count -ne $ReportCounts.EmployeeCount -or
+    $memberships.Count -ne $ReportCounts.MembershipCount)) {
+    throw 'Source row counts differ from the baseline.'
 }
 
-# Enumerate every property before projecting to a dictionary. A normal JSON
-# conversion can overwrite an earlier mapping with the same decoded name.
-try {
-    $roleMappings = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
-    if ($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) {
-        throw 'role-mappings.json must contain a non-empty object.'
-    }
-    foreach ($entry in $document.RootElement.EnumerateObject()) {
-        $name = $entry.Name.Trim()
-        if (!$name -or $entry.Value.ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
-            throw 'Each role must have a name and an array of groups.'
-        }
-        if ($roleMappings.ContainsKey($name)) { throw 'Multiple role mappings resolve to the same role name.' }
-        if ($entry.Value.GetArrayLength() -eq 0 -and !$AllowEmptyRoleGroups) {
-            throw 'Each role must have at least one group.'
-        }
-        $roleMappings[$name] = [string[]]@(
-            foreach ($group in $entry.Value.EnumerateArray()) {
-                if ($group.ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
-                    [string]::IsNullOrWhiteSpace($group.GetString())) {
-                    throw 'Each mapped group must be a non-empty string.'
-                }
-                $groupName = $group.GetString().Trim()
-                Assert-PolicyGroup $groupIndex $groupName 'role-mappings.json'
-                $groupName
-            }
-        )
-    }
-    if (!$roleMappings.psbase.Count) { throw 'role-mappings.json must contain a non-empty object.' }
+$groupIndex = Get-PolicyGroupIndex -SourceText $SourceText
+$json = if ($null -ne $SourceText) { $SourceText['role-mappings.json'] }
+        else { Read-StandalonePolicy 'role-mappings.json' }
+
+$roleMappings = Read-RoleMappings -Json $json -AllowEmptyRoleGroups:$AllowEmptyRoleGroups
+$references = @{ RoleMappings = $roleMappings }
+if ($forReport) {
+    $references.PrivilegedGroups = Read-PrivilegedGroups -Json $SourceText['privileged-groups.json']
+    $references.ConflictRules = @(Read-ConflictRules -Json $SourceText['sod-rules.json'])
 }
-finally { $document.Dispose() }
+Assert-PolicyReferences -Index $groupIndex @references
 
 # Preserve unknown roles and orphaned memberships for the reconciliation step.
-[pscustomobject]@{
+$result = [ordered]@{
     Employees    = $employees
     Memberships  = $memberships
     RoleMappings = $roleMappings
     GroupIndex   = $groupIndex
 }
+if ($forReport) {
+    $result.PrivilegedGroups = $references.PrivilegedGroups
+    $result.ConflictRules = $references.ConflictRules
+}
+[pscustomobject]$result

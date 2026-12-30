@@ -64,7 +64,7 @@ flowchart TD
     Unique -->|Yes| Index["Index rules by group and evaluate memberships"]
 ```
 
-`Import-ConflictRules` in [Find-AccessConflicts.ps1](../../scripts/Find-AccessConflicts.ps1) validates the complete policy before evaluating observed memberships for conflicts. A missing file, invalid JSON, a trailing comma or a single invalid rule stops the run. Treat an error as a failed assessment, even if the report contains zero rows.
+The [shared policy validators](../../scripts/GroupPolicy.ps1) check every rule. The report validates the entire policy before reconciliation. The [standalone detector](../../scripts/Find-AccessConflicts.ps1) applies the same checks before evaluating memberships for conflicts. A missing file, invalid JSON, a trailing comma or a single invalid rule stops the run. Treat an error as a failed assessment, even if the report contains zero rows.
 
 [Security reporting](security-reporting.md) applies the same allowlist when indexing the captured rules. The [regression tests](../../tests/pester/regression/SoDProperties.Tests.ps1) check that even a matching baseline cannot authorise an unsupported property. Ask the policy owner to confirm the intended control before correcting the rule and reviewing the baseline.
 
