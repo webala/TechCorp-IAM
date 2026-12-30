@@ -26,26 +26,44 @@ flowchart TD
     V -->|Yes| R["Reconcile once and retain directory-only identities"]
     R --> T{"Inputs valid and row counts match?"}
     T -->|No| Stop
-    T -->|Yes| A["Group missing and excess access"]
-    T -->|Yes| E["Classify exceptions and unmatched IDs"]
-    T -->|Yes| C["Check observed groups for SoD conflicts"]
-    A --> G{"All controls complete?"}
-    E --> G
-    C --> G
+    T -->|Yes| Ref[("Report-owned reconciliation results, policies and hashes")]
+    Ref --> E["Copy review records and directory-only IDs with privilege policy"]
+    E --> Ex{"Exception detection complete and privilege set correct?"}
+    Ex -->|No| Stop
+    Ex -->|Yes| C["Build fresh SoD input from the reference"]
+    Ref -->|All IDs, observed groups and SoD policy| C
+    C --> G{"Conflict scan complete?"}
     G -->|No| Stop
     G -->|Yes| D{"Detector evidence agrees with snapshot and policy?"}
+    Ref -->|Original evidence and access drift| D
     D -->|No| Stop
     D -->|Yes| F{"Normalised finding IDs unique?"}
     F -->|No| Stop
-    F -->|Yes| H["Summarise findings and highest risk per identity"]
+    F -->|Yes| H["Summarise findings, compliance and highest risk"]
+    Ref -->|Original compliance decisions| H
     H --> U{"Source hashes unchanged?"}
     U -->|No| Stop
     U -->|Yes| O["Optionally export files and return report"]
 ```
 
-The report captures the source data in memory. The [reconciliation engine](identity-reconciliation.md) builds the membership index once. The [exception detector](identity-exceptions.md) and [conflict detector](access-conflicts.md) consume the same employee results and directory-only records. Sharing these results avoids two additional comparisons and prevents the detectors from independently reading different exports. The trade-off is memory for the captured files, comparison results and findings.
+The [reconciliation engine](identity-reconciliation.md) builds the membership index once. The reporting engine keeps the result as its reference for access drift, validation, compliance totals and report generation. It supplies each detector with a projection, a new set of records containing only the fields that detector uses.
 
 Each unresolved or directory-only identity must have exactly one final exception. The exception detector also returns the validated privileged group set. The conflict detector signals completion even when it finds no violations. The engine checks source fingerprints again before accepting the report. A baseline mismatch, failed control, duplicate finding ID or inconsistent snapshot invalidates the run. Never interpret a failed run as zero findings or carry forward yesterday's compliance rate.
+
+### Detector inputs and ownership
+
+The two `-Snapshot` arguments come from the same reconciliation. `New-ExceptionDetectorInput` and `New-ConflictDetectorInput` each create separate employee and directory-only collections. The report builds the conflict input directly from its reference after exception detection succeeds. An edit to an exception record cannot change the conflict detector's view.
+
+| Consumer | Employee records | Directory-only records | Policy |
+| --- | --- | --- | --- |
+| [Exception detector](identity-exceptions.md) | Only unresolved employees. Each has `EmployeeId`, `ActualGroups`, `EmploymentStatus`, `Findings` and a null `IsCompliant` marker for the detector's review filter. | `EmployeeId` and `ActualGroups` | `PrivilegedPolicy` |
+| [Conflict detector](access-conflicts.md) | Every employee, including skipped comparisons. Each has `EmployeeId` and `ActualGroups`. | `EmployeeId` and `ActualGroups` | `ConflictPolicy` |
+
+Neither detector receives the source fingerprint map, expected groups, missing or excess groups, or completed compliance decisions. A detector can add a property to its own record, but the report still calculates compliance from the original records.
+
+**Why the depth of the copy matters.** A shallow copy of the employee array would leave each employee object shared. Even a new employee object would still expose the original memberships if it reused `ActualGroups`. The report creates new records and copies each included mutable array, including the exception reasons in `Findings`. An array clone copies its elements by reference. That is sufficient here because those elements are immutable strings, as are the policy texts. If a future field contains mutable objects, copy their required fields too or leave the field out.
+
+The extra work grows linearly with the identities examined and the membership entries copied. The exception projection limits copying to identities needing review. The SoD projection still covers every identity. Neither requires another import or reconciliation. Large group populations can still increase memory use.
 
 ### Evidence checks before publication
 
@@ -63,7 +81,9 @@ For example, `EMP004` retains `SG-IT-Admins`. If a detector labels this employee
 
 The exception detector copies the observed group array into each result. Changing an element in that result therefore leaves the original group evidence intact. For accepted findings, the report uses the snapshot's group names for exceptions and the policy's pair in its configured order for SoD violations.
 
-These checks guard against inconsistent output from trusted local components. They do not sandbox the detectors or independently detect every omitted conflict. A detector that reports successful completion but silently skips a matching pair can still understate risk. The [full-scan comparison test](../../tests/pester/integration/Find-AccessConflicts.Tests.ps1) checks for this on synthetic inputs.
+In the [isolation tests](../testing/test-strategy.md#detector-input-isolation), clearing the memberships of `EMP004` before classification produces a false no-access finding. The engine rejects it against the original administrator membership and publishes nothing. A change to a detector's private array after it produced correct evidence can leave the report valid. The deciding factor is whether the submitted evidence agrees with the reference.
+
+The controls address [accidental changes through detector inputs](../security/threat-model.md#thr-001). Both scripts still run in the same PowerShell process. Deliberately hostile code would require a stronger execution boundary. A detector that reports successful completion but [silently skips a matching pair](../security/risk-register.md#risk-002) can still understate risk. The [full-scan comparison test](../../tests/pester/integration/Find-AccessConflicts.Tests.ps1) checks for this on synthetic inputs.
 
 If this check fails, preserve the source snapshots and policy revision for authorised review. Compare the detector output with the affected identity and rule in an isolated environment. Correct the source or component responsible and rerun the full assessment before using its metrics. The report performs no remediation.
 

@@ -101,6 +101,47 @@ function Read-ReportSnapshot {
     }
 }
 
+# Rebuild each mutable container. Clone is sufficient for these arrays because
+# their elements are strings. Never forward a reconciliation row or its arrays.
+function Copy-ObservedIdentities {
+    param([object[]]$Identities)
+    foreach ($identity in $Identities) {
+        [pscustomobject]@{
+            EmployeeId = $identity.EmployeeId
+            ActualGroups = $identity.ActualGroups.Clone()
+        }
+    }
+}
+
+function New-ExceptionDetectorInput {
+    param($Reference)
+    [pscustomobject]@{
+        PrivilegedPolicy = $Reference.PrivilegedPolicy
+        DirectoryOnly = @(Copy-ObservedIdentities $Reference.DirectoryOnly)
+        Employees = @(
+            foreach ($employee in $Reference.Employees) {
+                if ($null -ne $employee.IsCompliant) { continue }
+                [pscustomobject]@{
+                    EmployeeId = $employee.EmployeeId
+                    EmploymentStatus = $employee.EmploymentStatus
+                    IsCompliant = $null  # Existing detector contract for unresolved employees.
+                    Findings = $employee.Findings.Clone()
+                    ActualGroups = $employee.ActualGroups.Clone()
+                }
+            }
+        )
+    }
+}
+
+function New-ConflictDetectorInput {
+    param($Reference)
+    [pscustomobject]@{
+        ConflictPolicy = $Reference.ConflictPolicy
+        Employees = @(Copy-ObservedIdentities $Reference.Employees)
+        DirectoryOnly = @(Copy-ObservedIdentities $Reference.DirectoryOnly)
+    }
+}
+
 function New-ReportFinding {
     param(
         [string]$EmployeeId, [string]$Category, [string]$Finding, [string]$Severity,
@@ -329,8 +370,8 @@ function Get-ReportSummary {
 try {
     $stage = 'source validation, baseline checks and reconciliation'
     $snapshot = Read-ReportSnapshot
-    # Anchor evidence checks to the captured policy bytes before passing the
-    # snapshot to either detector. A detector cannot approve its own policy.
+    # The report owns this reference for validation, aggregation and rehashing.
+    # Build each transient input at the call site only when its detector runs.
     $approvedRules = Read-ConflictPolicyIndex $snapshot.ConflictPolicy
     $privileged = [HashSet[string]]::new($comparer)
     foreach ($name in [JsonSerializer]::Deserialize($snapshot.PrivilegedPolicy, [string[]])) {
@@ -339,13 +380,15 @@ try {
     }
     $stage = 'identity exception detection'
     $reportedPolicy = $null
-    $exceptions = @(& (Join-Path $PSScriptRoot 'Find-IdentityExceptions.ps1') -Snapshot $snapshot -PrivilegedGroups ([ref]$reportedPolicy))
+    $exceptions = @(& (Join-Path $PSScriptRoot 'Find-IdentityExceptions.ps1') `
+        -Snapshot (New-ExceptionDetectorInput $snapshot) -PrivilegedGroups ([ref]$reportedPolicy))
     if ($reportedPolicy -isnot [HashSet[string]] -or !$privileged.Count -or !$privileged.SetEquals($reportedPolicy)) {
         throw 'Missing or inconsistent privilege policy.'
     }
     $stage = 'access conflict detection'
     $completed = $false
-    $conflicts = @(& (Join-Path $PSScriptRoot 'Find-AccessConflicts.ps1') -Snapshot $snapshot -Completed ([ref]$completed))
+    $conflicts = @(& (Join-Path $PSScriptRoot 'Find-AccessConflicts.ps1') `
+        -Snapshot (New-ConflictDetectorInput $snapshot) -Completed ([ref]$completed))
     if ($completed -isnot [bool] -or !$completed) { throw 'Incomplete assessment.' }
     $stage = 'finding validation and risk aggregation'
     $findings = @(Get-NormalisedFindings)

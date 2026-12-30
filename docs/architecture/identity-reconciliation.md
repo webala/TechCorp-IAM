@@ -41,7 +41,7 @@ flowchart TD
     Privilege[Privileged group policy] --> Review
 ```
 
-The diagram shows data flow. When an analyst runs [Find-IdentityExceptions.ps1](../../scripts/Find-IdentityExceptions.ps1) directly, it validates the privileged group policy first and then calls the comparison engine. Running the comparison alone needs only the three identity inputs. The [security report](security-reporting.md) runs the comparison once and shares the results with both detectors.
+The diagram shows data flow. When an analyst runs [Find-IdentityExceptions.ps1](../../scripts/Find-IdentityExceptions.ps1) directly, it validates the privileged group policy first and then calls the comparison engine. Running the comparison alone needs only the three identity inputs. The [security report](security-reporting.md#detector-inputs-and-ownership) runs the comparison once, retains the reference results and builds a separate set of records for each detector.
 
 ## Data ingestion and validation
 

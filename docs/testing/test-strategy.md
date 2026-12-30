@@ -109,6 +109,28 @@ RPT-030 writes duplicate role properties as raw JSON so the test harness preserv
 
 For each correction, first confirm that the failing case reached the intended fault. A setup exception is a different failure. Retain the same assertion, apply the correction, rerun the regression filter and then run the full suite. Record the before-and-after results without including sensitive reports in logs.
 
+### Detector input isolation
+
+The [isolation suite](../../tests/pester/regression/DetectorIsolation.Tests.ps1) exercises [THR-001](../security/threat-model.md#thr-001) through the report entry point in a disposable project. If a detector returns evidence that contradicts the reference, the report must stop at finding validation and publish nothing. If a local edit leaves the returned evidence valid, the next detector and the report must still see the original data.
+
+| Test | Synthetic case | Required observation |
+| --- | --- | --- |
+| RPT-031 | Clear the observed groups of `EMP004` before exception classification. | Reject the false no-access finding. |
+| RPT-032 | Set compliance to true and clear excess access for `EMP006` in the conflict input. | Retain two compliant and four non-compliant employees, 33.33% compliance and the excess grant. |
+| RPT-033 | Replace a nested membership of `EMP004` in the conflict input after detection. | Retain `SG-IT-Admins` and the Critical exception. |
+| RPT-034 | Edit the exception input after classification and inspect the conflict input. | The second detector sees the original grant. All nine findings remain, including two conflicts. |
+| RPT-035 | Substitute administrator access for the directory-only finance grant of `EMP009` before classification. | Reject the incorrect orphan evidence. |
+| RPT-036 | Attempt to replace a source fingerprint in either detector if the map is present. | All six report fingerprints match the original fixture files. |
+| RPT-037 | Run both normal detectors. | Match all nine expected finding IDs. |
+| RPT-038 | Count completed comparisons during a combined JSON and CSV export. | Exactly one reconciliation completes and all nine findings remain. |
+| RPT-039 | Inspect both [input contracts](../architecture/security-reporting.md#detector-inputs-and-ownership). | Match the exact allowed fields, two unresolved employees for exceptions, eight employees for conflicts and one directory-only identity for each. |
+
+Before the change, the first regression run with RPT-031 through RPT-038 had 26 passes and six failures. RPT-031 and RPT-035 each published an invalid run. RPT-032 counted three compliant employees. RPT-033, RPT-034 and RPT-036 stopped during finding validation, conflict detection and source hash verification respectively. RPT-037 and RPT-038 already passed and serve as compatibility checks.
+
+Adding RPT-039 before implementation brought the result to 26 passes and seven failures. After isolating the inputs, all 33 security regressions passed under PowerShell 7.6.6 and Pester 6.3.0. The full suite passed all 193 tests with no failures, skips or unexecuted cases and exit code 0. The coverage figures below belong to earlier revisions.
+
+A separate in-memory check of the projection helpers used 10,000 synthetic employees, 30,000 observed memberships, 1,000 unresolved records and one directory-only ID. Changes to projected identity, reason and membership data left the reference intact. This check exercised isolation at that size. It did not measure peak memory or end-to-end report throughput.
+
 ## Automation and evidence
 
 Launch the runner in a dedicated process for CI.

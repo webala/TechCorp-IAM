@@ -12,7 +12,7 @@ The detector reports one `SOD_VIOLATION` per identity and violated rule. It runs
 | [Directory memberships](../../data/memberships.csv) | Directory administrators | Supplies observed groups for each employee ID. Both groups must appear for the same ID. |
 | [HR records](../../data/employees.csv) and [role mappings](../../data/role-mappings.json) | HR and business role owners | Required by the [reconciliation engine](identity-reconciliation.md). Expected groups alone cannot trigger a violation. |
 
-In a standalone run, the detector calls [Compare-IdentityAccess.ps1](../../scripts/Compare-IdentityAccess.ps1) once. During [security reporting](security-reporting.md), it receives the comparison results and SoD policy through `-Snapshot` and skips the comparison call. Both paths check `ActualGroups` for compliant and non-compliant employees, unknown roles, invalid statuses, terminated employees and directory-only identities. A skipped role comparison still supplies evidence for SoD detection.
+In a standalone run, the detector calls [Compare-IdentityAccess.ps1](../../scripts/Compare-IdentityAccess.ps1) once. During [security reporting](security-reporting.md#detector-inputs-and-ownership), `-Snapshot` supplies the SoD policy and each identity's ID and copied membership array. The detector skips the comparison call. Both paths check `ActualGroups` for compliant and non-compliant employees, unknown roles, invalid statuses, terminated employees and directory-only identities. A skipped role comparison still supplies evidence for SoD detection.
 
 ## How the detector evaluates a policy in a standalone run
 

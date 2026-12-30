@@ -23,7 +23,7 @@ flowchart TD
     G --> F["Return severity, evidence and recommended action"]
 ```
 
-The diagram shows a standalone run. The detector calls [Compare-IdentityAccess.ps1](../../scripts/Compare-IdentityAccess.ps1) once with `-DirectoryOnly` to collect unmatched IDs separately. During [security reporting](security-reporting.md), it receives the same results and privileged policy through `-Snapshot` and skips the comparison call. Both compliant and non-compliant employees with completed comparisons stay outside the exception report. Ordinary missing and excess access remain visible in reconciliation.
+The diagram shows a standalone run. The detector calls [Compare-IdentityAccess.ps1](../../scripts/Compare-IdentityAccess.ps1) once with `-DirectoryOnly` to collect unmatched IDs separately. During [security reporting](security-reporting.md#detector-inputs-and-ownership), `-Snapshot` supplies independent records for unresolved employees and directory-only identities, plus the privileged group policy. The detector skips the comparison call. Employees with completed comparisons stay outside the exception report. Ordinary missing and excess access remain visible in reconciliation.
 
 ## Exception classification
 
