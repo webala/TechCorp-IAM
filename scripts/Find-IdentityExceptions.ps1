@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.4
 using namespace System.Collections.Generic
 
 <#
@@ -20,13 +20,27 @@ using namespace System.Collections.Generic
 param([pscustomobject]$Snapshot, [ref]$PrivilegedGroups)
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'GroupPolicy.ps1')
+if ($null -ne $PrivilegedGroups) { $PrivilegedGroups.Value = $null }
+
+if ($null -ne $Snapshot) {
+    $groupIndex = $Snapshot.GroupIndex
+    $directoryOnly = $Snapshot.DirectoryOnly
+    $reviews = $Snapshot.Employees | Where-Object { $null -eq $_.IsCompliant }
+}
+else {
+    $groupIndex = $directoryOnly = $null
+    $compare = Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1'
+    $reviews = & $compare -DirectoryOnly ([ref]$directoryOnly) -GroupIndex ([ref]$groupIndex) |
+        Where-Object { $null -eq $_.IsCompliant }
+}
 
 # Validate the policy before reporting so missing configuration cannot lower severity.
 $policyPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'data/privileged-groups.json'
 try {
     $json = if ($null -ne $Snapshot) { $Snapshot.PrivilegedPolicy }
             else { Get-Content -LiteralPath $policyPath -Raw -Encoding utf8 }
-    $names = ConvertFrom-Json -InputObject $json -NoEnumerate
+    $names = [System.Text.Json.JsonSerializer]::Deserialize([string]$json, [string[]])
 }
 catch {
     throw 'Cannot read privileged-groups.json. Check the file and its JSON syntax.'
@@ -39,6 +53,7 @@ foreach ($name in $names) {
     if ($name -isnot [string] -or [string]::IsNullOrWhiteSpace($name)) {
         throw 'Each privileged group must be a non-empty string.'
     }
+    Assert-PolicyGroup $groupIndex $name 'privileged-groups.json'
     [void]$privileged.Add($name.Trim())
 }
 
@@ -96,19 +111,6 @@ function New-IdentityException {
         RecommendedAction     = $action
         RemediationPerformed  = $false
     }
-}
-
-# The engine returns null compliance for HR records that require separate review.
-# It also preserves directory-only identities without a second membership scan.
-if ($null -ne $Snapshot) {
-    $directoryOnly = $Snapshot.DirectoryOnly
-    $reviews = $Snapshot.Employees | Where-Object { $null -eq $_.IsCompliant }
-}
-else {
-    $directoryOnly = $null
-    $compare = Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1'
-    $reviews = & $compare -DirectoryOnly ([ref]$directoryOnly) |
-        Where-Object { $null -eq $_.IsCompliant }
 }
 
 foreach ($employee in $reviews) {

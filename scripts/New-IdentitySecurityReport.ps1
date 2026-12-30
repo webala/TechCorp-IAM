@@ -27,6 +27,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'GroupPolicy.ps1')
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $runId = 'RUN-' + [guid]::NewGuid().ToString('N')
 if (![Path]::IsPathFullyQualified($ProjectRoot) -or ![Directory]::Exists($ProjectRoot) -or
@@ -34,7 +35,7 @@ if (![Path]::IsPathFullyQualified($ProjectRoot) -or ![Directory]::Exists($Projec
     throw 'Expected an absolute project directory without a link.'
 }
 $dataPath = Join-Path $ProjectRoot 'data'
-$policies = 'role-mappings.json','privileged-groups.json','sod-rules.json'
+$policies = 'role-mappings.json','privileged-groups.json','sod-rules.json','group-catalog.json'
 $files = @('report-baseline.json','employees.csv','memberships.csv') + $policies
 $levels = [string[]]@('Critical','High','Medium','Low','Informational')
 $comparer = [StringComparer]::OrdinalIgnoreCase
@@ -73,7 +74,9 @@ function Read-ReportSnapshot {
         if ([File]::GetAttributes($path) -band [FileAttributes]::ReparsePoint) { throw 'Linked input.' }
         $bytes = [File]::ReadAllBytes($path)
         $hashes[$file] = [Convert]::ToHexString([SHA256]::HashData($bytes))
-        $text[$file] = $utf8.GetString($bytes).TrimStart([char]0xFEFF)
+        $text[$file] = $utf8.GetString($bytes)
+        # Import-GroupCatalog handles its own optional BOM on both input paths.
+        if ($file -ne 'group-catalog.json') { $text[$file] = $text[$file].TrimStart([char]0xFEFF) }
     }
     # The baseline must be reviewed independently of the files being checked.
     $baseline = Read-ReportBaseline $text['report-baseline.json']
@@ -85,15 +88,17 @@ function Read-ReportSnapshot {
     }
 
     $counts = $null
+    $groupIndex = $null
     $directoryOnly = $null
     $employees = @(& (Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1') -SourceText $text `
-        -SourceCounts ([ref]$counts) -DirectoryOnly ([ref]$directoryOnly))
+        -SourceCounts ([ref]$counts) -DirectoryOnly ([ref]$directoryOnly) -GroupIndex ([ref]$groupIndex))
     if ($counts.EmployeeCount -ne $baseline.EmployeeCount -or $counts.MembershipCount -ne $baseline.MembershipCount -or
         $employees.Count -ne $baseline.EmployeeCount -or $directoryOnly -isnot [array]) {
         throw 'Incomplete source or comparison.'
     }
     [pscustomobject]@{
         Employees = $employees
+        GroupIndex = $groupIndex
         DirectoryOnly = $directoryOnly
         PrivilegedPolicy = $text['privileged-groups.json']
         ConflictPolicy = $text['sod-rules.json']
@@ -117,6 +122,7 @@ function New-ExceptionDetectorInput {
     param($Reference)
     [pscustomobject]@{
         PrivilegedPolicy = $Reference.PrivilegedPolicy
+        GroupIndex = $Reference.GroupIndex
         DirectoryOnly = @(Copy-ObservedIdentities $Reference.DirectoryOnly)
         Employees = @(
             foreach ($employee in $Reference.Employees) {
@@ -137,6 +143,7 @@ function New-ConflictDetectorInput {
     param($Reference)
     [pscustomobject]@{
         ConflictPolicy = $Reference.ConflictPolicy
+        GroupIndex = $Reference.GroupIndex
         Employees = @(Copy-ObservedIdentities $Reference.Employees)
         DirectoryOnly = @(Copy-ObservedIdentities $Reference.DirectoryOnly)
     }
@@ -186,7 +193,7 @@ function Get-EvidenceGroupSet {
 }
 
 function Read-ConflictPolicyIndex {
-    param([string]$Json)
+    param([string]$Json, $GroupIndex)
     # The detector validates the schema. Independently look up the approved pair
     # and severity from the captured policy, without rescanning any memberships.
     $index = [Dictionary[string,object]]::new($comparer)
@@ -197,7 +204,11 @@ function Read-ConflictPolicyIndex {
             foreach ($field in $rule.EnumerateObject()) { $fields.Add($field.Name, $field.Value) }
             $id = $fields['RuleId'].GetString().Trim()
             $pair = [string[]]@(
-                foreach ($group in $fields['ConflictingGroups'].EnumerateArray()) { $group.GetString().Trim() }
+                foreach ($group in $fields['ConflictingGroups'].EnumerateArray()) {
+                    $name = $group.GetString()
+                    Assert-PolicyGroup $GroupIndex $name 'sod-rules.json'
+                    $name.Trim()
+                }
             )
             $index.Add($id, [pscustomobject]@{
                 RuleId = $id
@@ -372,10 +383,10 @@ try {
     $snapshot = Read-ReportSnapshot
     # The report owns this reference for validation, aggregation and rehashing.
     # Build each transient input at the call site only when its detector runs.
-    $approvedRules = Read-ConflictPolicyIndex $snapshot.ConflictPolicy
+    $approvedRules = Read-ConflictPolicyIndex $snapshot.ConflictPolicy $snapshot.GroupIndex
     $privileged = [HashSet[string]]::new($comparer)
     foreach ($name in [JsonSerializer]::Deserialize($snapshot.PrivilegedPolicy, [string[]])) {
-        if ([string]::IsNullOrWhiteSpace($name)) { throw 'Invalid privileged group.' }
+        Assert-PolicyGroup $snapshot.GroupIndex $name 'privileged-groups.json'
         [void]$privileged.Add($name.Trim())
     }
     $stage = 'identity exception detection'

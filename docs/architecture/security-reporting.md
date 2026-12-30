@@ -20,13 +20,15 @@ $report.IdentityRisk | Where-Object EmployeeId -eq 'EMP006'
 
 ```mermaid
 flowchart TD
-    S["HR and directory exports plus three policies"] --> V{"Baseline and policy hashes valid?"}
+    S["HR and directory exports, group catalogue and three policies"] --> V{"Baseline and policy hashes valid?"}
     B["Reviewed report baseline"] --> V
     V -->|No| Stop["Stop without publishing a report"]
     V -->|Yes| R["Reconcile once and retain directory-only identities"]
-    R --> T{"Inputs valid and row counts match?"}
+    R --> T{"Catalogue, role references and row counts valid?"}
     T -->|No| Stop
-    T -->|Yes| Ref[("Report-owned reconciliation results, policies and hashes")]
+    T -->|Yes| P{"All privileged and SoD references active?"}
+    P -->|No| Stop
+    P -->|Yes| Ref[("Report-owned reconciliation results, policies and hashes")]
     Ref --> E["Copy review records and directory-only IDs with privilege policy"]
     E --> Ex{"Exception detection complete and privilege set correct?"}
     Ex -->|No| Stop
@@ -52,7 +54,7 @@ Each unresolved or directory-only identity must have exactly one final exception
 
 ### Detector inputs and ownership
 
-The two `-Snapshot` arguments come from the same reconciliation. `New-ExceptionDetectorInput` and `New-ConflictDetectorInput` each create separate employee and directory-only collections. The report builds the conflict input directly from its reference after exception detection succeeds. An edit to an exception record cannot change the conflict detector's view.
+The two `-Snapshot` arguments come from the same reconciliation. Both contain `GroupIndex`, a read-only map of display names to lifecycle states built once from the captured [catalogue](group-catalog.md#policy-group-references). The detectors receive no catalogue owner or ID fields. `New-ExceptionDetectorInput` and `New-ConflictDetectorInput` each create separate employee and directory-only collections. The report builds the conflict input directly from its reference after exception detection succeeds. An edit to an exception record cannot change the conflict detector's view.
 
 | Consumer | Employee records | Directory-only records | Policy |
 | --- | --- | --- | --- |
@@ -67,7 +69,7 @@ The extra work grows linearly with the identities examined and the membership en
 
 ### Evidence checks before publication
 
-A control can finish successfully and still supply contradictory evidence. Before calling the detectors, the report builds its own lookup of approved SoD rules and privileged groups from the captured policy contents. It checks the privilege list returned by the exception detector against that independent set. The report then indexes the existing reconciliation results by employee ID to verify findings without running reconciliation again.
+A control can finish successfully and still supply contradictory evidence. Before calling the detectors, the report builds its own lookup of approved SoD rules and privileged groups from the captured policy contents. It independently checks every referenced name against the group index, even for groups with no observed memberships. It checks the privilege list returned by the exception detector against that independent set. The report then indexes the existing reconciliation results by employee ID to verify findings without running reconciliation again.
 
 | Evidence | What must agree |
 | --- | --- |
@@ -89,7 +91,7 @@ If this check fails, preserve the source snapshots and policy revision for autho
 
 ### Baseline and ownership
 
-The [report baseline](../../data/report-baseline.json) records `EmployeeCount` and `MembershipCount` as source row counts before group deduplication. The lab expects eight HR records and nine membership rows. Its `PolicySha256` entries cover the exact bytes of [role mappings](../../data/role-mappings.json), [privileged groups](../../data/privileged-groups.json) and [SoD rules](../../data/sod-rules.json).
+The [report baseline](../../data/report-baseline.json) records `EmployeeCount` and `MembershipCount` as source row counts before group deduplication. The lab expects eight HR records and nine membership rows. Its `PolicySha256` entries cover the exact bytes of the [group catalogue](../../data/group-catalog.json), [role mappings](../../data/role-mappings.json), [privileged groups](../../data/privileged-groups.json) and [SoD rules](../../data/sod-rules.json).
 
 To review a baseline change, follow these steps.
 
@@ -97,10 +99,11 @@ To review a baseline change, follow these steps.
 2. Have the business and security owners review changes to approved groups, privileged classifications and conflicting pairs. Compare the proposed files with the approved revisions. A formatting or line-ending change also changes the file hash.
 3. Calculate SHA-256 hashes of the approved files and submit the new counts and fingerprints through a reviewed pull request. Rerun the report after approval. Never regenerate the baseline automatically from a rejected export.
 
-The baseline reader requires exactly these two counts and the three named policy fingerprints under `PolicySha256`. It rejects repeated or unexpected fields. The following read-only check displays candidate fingerprints for comparison with the approved revision.
+The baseline reader requires exactly these two counts and the four named policy fingerprints under `PolicySha256`. It rejects repeated or unexpected fields. The following read-only check displays candidate fingerprints for comparison with the approved revision.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath @(
+    './data/group-catalog.json'
     './data/role-mappings.json'
     './data/privileged-groups.json'
     './data/sod-rules.json'
@@ -178,7 +181,7 @@ $report = ./scripts/New-IdentitySecurityReport.ps1 -ExportFormat Csv
 $report = ./scripts/New-IdentitySecurityReport.ps1 -ExportFormat Both
 ```
 
-The run directory is `reports/<RunId>/`. Each `Metadata` object records a unique `RunId`, UTC timestamp `GeneratedAtUtc`, `SchemaVersion` of `1.0.0` and `ExecutionStatus` of `Success`. The assessment time in `DurationMs` excludes file export. `ControlsExecuted` lists successful controls. `DataSources` and `SourceSha256` record the names and fingerprints of all six inputs, including the baseline. A terminating error returns no successful report.
+The run directory is `reports/<RunId>/`. Each `Metadata` object records a unique `RunId`, UTC timestamp `GeneratedAtUtc`, `SchemaVersion` of `1.0.0` and `ExecutionStatus` of `Success`. The assessment time in `DurationMs` excludes file export. `ControlsExecuted` lists successful controls. `DataSources` and `SourceSha256` record the names and fingerprints of all seven inputs, including the baseline. A terminating error returns no successful report.
 
 The [export helper](../../scripts/Export-IdentityReport.ps1) writes new files into a private staging directory, then renames the directory after all requested files and checksums are complete. Existing runs stay intact. On macOS and Linux the helper restricts new run directories and files to the owner. On Windows it sets a current-user access control list on the run directory. Protect the parent directory against unauthorised writes and use an encrypted volume. The files themselves are plaintext.
 

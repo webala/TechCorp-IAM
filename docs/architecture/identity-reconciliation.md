@@ -1,6 +1,6 @@
 # Identity reconciliation
 
-Does each active employee hold the groups approved for their business role? The reconciliation engine answers this question from three local snapshots. It returns one result per HR employee, preserves unmatched directory memberships for investigation and makes no access changes.
+Does each active employee hold the groups approved for their business role? The reconciliation engine answers this question from four local inputs. It returns one result per HR employee, preserves unmatched directory memberships for investigation and makes no access changes.
 
 **A missing role mapping and a role with zero approved groups have different security consequences.** The first leaves compliance unknown. The second makes every observed group an excess entitlement.
 
@@ -12,6 +12,7 @@ The lab assumes the following ownership boundaries. The scripts read local files
 | --- | --- | --- |
 | [employees.csv](../../data/employees.csv) | HR | Authoritative employee population, employment status and assigned business role |
 | [role-mappings.json](../../data/role-mappings.json) | Business and application owners, maintained by IAM | Approved directory groups for each role |
+| [group-catalog.json](../../data/group-catalog.json) | Directory services and group owners | Unique group names, IDs and lifecycle status |
 | [memberships.csv](../../data/memberships.csv) | Directory administrators | Observed group assignments at export time |
 
 `EmployeeId` links HR records to directory memberships. The model assumes each employee has one stable, non-recycled ID across both sources. Names can collide or change, and email addresses can be reassigned. Neither is used for matching.
@@ -25,7 +26,8 @@ flowchart TD
     HR[HR employees] --> CSV{"CSV headers, records and fields valid?"}
     Directory[Directory memberships] --> CSV
     CSV -->|No| Stop[Stop processing]
-    CSV -->|Yes| Policy{"Role mappings valid?"}
+    CSV -->|Yes| Policy{"Catalogue and role mappings valid, all mapped groups active?"}
+    Catalogue[Group catalogue] --> Policy
     Mappings[Role mapping policy] --> Policy
     Policy -->|No| Stop
     Policy -->|Yes| Index[Build role and membership indexes]
@@ -38,25 +40,28 @@ flowchart TD
     Correlate -->|After processing all HR IDs| Left[Remaining directory-only IDs]
     Results -->|Unknown compliance| Review[Identity exception detection]
     Left --> Review
-    Privilege[Privileged group policy] --> Review
+    Privilege[Privileged group policy] --> Validate{"All privileged references valid and active?"}
+    Catalogue --> Validate
+    Validate -->|No| Stop
+    Validate -->|Yes| Review
 ```
 
-The diagram shows data flow. When an analyst runs [Find-IdentityExceptions.ps1](../../scripts/Find-IdentityExceptions.ps1) directly, it validates the privileged group policy first and then calls the comparison engine. Running the comparison alone needs only the three identity inputs. The [security report](security-reporting.md#detector-inputs-and-ownership) runs the comparison once, retains the reference results and builds a separate set of records for each detector.
+The diagram shows data flow. When an analyst runs [Find-IdentityExceptions.ps1](../../scripts/Find-IdentityExceptions.ps1) directly, it runs the comparison once and uses the returned `-GroupIndex` reference to validate the privileged policy. The [security report](security-reporting.md#detector-inputs-and-ownership) runs the comparison once, retains the reference results and builds a separate set of records for each detector.
 
 ## Data ingestion and validation
 
-[Import-IdentityData.ps1](../../scripts/Import-IdentityData.ps1) reads UTF-8 files from the project's data directory or accepts the report's captured contents through `-SourceText`. Both paths use the same CSV parser. The importer returns one object with `Employees` and `Memberships` arrays and a `RoleMappings` dictionary. A one-row CSV still produces an array.
+[Import-IdentityData.ps1](../../scripts/Import-IdentityData.ps1) reads UTF-8 files from the project's data directory or accepts the report's captured contents through `-SourceText`. Both paths use the same CSV parser. The importer returns one object with `Employees` and `Memberships` arrays, a `RoleMappings` dictionary and a read-only `GroupIndex` mapping display names to statuses. A one-row CSV still produces an array.
 
 | Input | Validation rules |
 | --- | --- |
 | Both CSVs | Each expected header must appear exactly once, in any order. Header matching ignores case. Extra columns are rejected. At least one data record is required. Each record must match the header width and supply a non-blank value for every required field. |
 | Employees | Required fields are `EmployeeId`, `DisplayName`, `Department`, `JobRole` and `Status`. Duplicate employee IDs after trimming and case-insensitive matching stop the import. |
 | Memberships | Each row requires `EmployeeId` and `GroupName`. Multiple rows per employee are valid. |
-| Role mappings | The file must parse as a non-empty JSON object. Each non-blank role name must be unique after trimming and case-insensitive matching. Each value must be an array of non-blank group name strings. |
+| Role mappings | The file must parse as a non-empty JSON object. Each non-blank role name must be unique after trimming and case-insensitive matching. Each value must be an array of non-blank group name strings. Every name, including those in unused roles, must resolve to one active [catalogue entry](group-catalog.md#policy-group-references). |
 
 By default, an empty group array also stops the import. The comparison engine passes `-AllowEmptyRoleGroups` to accept an explicit `[]` for a recognised role. The switch leaves the other checks in place.
 
-A blank status fails validation. A populated but unrecognised status reaches the comparison engine for investigation. Unknown roles and unmatched membership IDs also survive import. This keeps evidence available when the sources disagree.
+A blank status fails validation. A populated but unrecognised status reaches the comparison engine for investigation. Unknown roles, unmatched membership IDs and observed grants to unknown or retired groups also survive import. This keeps evidence available when the sources disagree.
 
 ### Why record width matters
 
@@ -105,7 +110,7 @@ When comparison is skipped, `ExpectedGroups` and all three calculated sets are `
 
 ## Synthetic results
 
-Run from the repository root in PowerShell 7 or later.
+Run from the repository root in PowerShell 7.4 or later.
 
 ```powershell
 $directoryOnly = $null

@@ -12,7 +12,7 @@ Describe 'Security report' -Tag Integration {
         $r = Invoke-TestReport $f
         $r.Metadata.ExecutionStatus | Should-Be 'Success'
         $r.Metadata.ControlsExecuted.Count | Should-Be 3
-        $r.Metadata.SourceSha256.Count | Should-Be 6
+        $r.Metadata.SourceSha256.Count | Should-Be 7
         $r.Metadata.SchemaVersion | Should-Be '1.0.0'
         $r.Metadata.GeneratedAtUtc | Should-MatchString 'Z$'
         @(Get-ChildItem -LiteralPath $f.Reports -Force).Count | Should-Be 0
@@ -138,7 +138,7 @@ Describe 'Security report' -Tag Integration {
         Set-TestReportBaseline $f $Employees $Memberships
         Assert-ReportRejected $f -Stage 'source validation*'
     }
-    It 'RPT-012 rejects an unapproved change to <_>' -Tag Negative -ForEach @('privileged-groups.json','sod-rules.json','role-mappings.json') {
+    It 'RPT-012 rejects an unapproved change to <_>' -Tag Negative -ForEach @('privileged-groups.json','sod-rules.json','role-mappings.json','group-catalog.json') {
         Add-Content -LiteralPath "$($f.Data)/$_" -Value ' '
         Assert-ReportRejected $f -Stage 'source validation*'
     }
@@ -163,7 +163,7 @@ Describe 'Security report' -Tag Integration {
     }
     It 'ROOT-001 loads code only from the installation and leaves fixture data untouched' {
         $before = Get-ChildItem -LiteralPath $f.Data -File | Get-FileHash
-        foreach ($name in 'Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions','Find-AccessConflicts','Export-IdentityReport') {
+        foreach ($name in 'Import-GroupCatalog','GroupPolicy','Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions','Find-AccessConflicts','Export-IdentityReport') {
             Set-Content -LiteralPath "$($f.Scripts)/$name.ps1" -Value 'throw "Unexpected code source"'
         }
         $r = Invoke-TestReport $f Both
@@ -172,7 +172,7 @@ Describe 'Security report' -Tag Integration {
         foreach ($file in $before) { (Get-FileHash -LiteralPath $file.Path).Hash | Should-Be $file.Hash }
     }
     It 'ROOT-002 fails on missing synthetic <_> without falling back to the project' -Tag Negative -ForEach @(
-        'memberships.csv','employees.csv','role-mappings.json','sod-rules.json','privileged-groups.json'
+        'memberships.csv','employees.csv','role-mappings.json','sod-rules.json','privileged-groups.json','group-catalog.json'
     ) {
         Remove-Item -LiteralPath "$($f.Data)/$_"
         Assert-ReportRejected $f -Stage 'source validation*'

@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.4
 using namespace System.Collections.Generic
 
 <#
@@ -13,15 +13,18 @@ using namespace System.Collections.Generic
     File contents captured by the report for one consistent import.
 .PARAMETER SourceCounts
     Return validated row counts before membership deduplication.
+.PARAMETER GroupIndex
+    Receive the read-only name-to-status index used to validate role mappings.
 .EXAMPLE
     $unmatched = $null
     $results = @(./scripts/Compare-IdentityAccess.ps1 -DirectoryOnly ([ref]$unmatched))
 #>
 [CmdletBinding()]
-param([ref]$DirectoryOnly, [hashtable]$SourceText, [ref]$SourceCounts)
+param([ref]$DirectoryOnly, [hashtable]$SourceText, [ref]$SourceCounts, [ref]$GroupIndex)
 
 $ErrorActionPreference = 'Stop'
 if ($null -ne $DirectoryOnly) { $DirectoryOnly.Value = $null }
+if ($null -ne $GroupIndex) { $GroupIndex.Value = $null }
 $data = & (Join-Path $PSScriptRoot 'Import-IdentityData.ps1') -AllowEmptyRoleGroups -SourceText $SourceText
 if ($null -ne $SourceCounts) {
     $SourceCounts.Value = @{ EmployeeCount = $data.Employees.Count; MembershipCount = $data.Memberships.Count }
@@ -119,3 +122,4 @@ if ($null -ne $DirectoryOnly) {
         }
     )
 }
+if ($null -ne $GroupIndex) { $GroupIndex.Value = $data.GroupIndex }

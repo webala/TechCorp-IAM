@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.4
 # Run with pwsh -NoProfile -File ./tests/Compare-IdentityAccess.Tests.ps1
 [CmdletBinding()]
 param()
@@ -17,7 +17,7 @@ function Assert-Set($Actual, [string[]]$Expected, [string]$Label) {
     }
 }
 
-# Copy both scripts so the real importer reads only these synthetic fixtures.
+# Copy the scripts so the real importer reads only these synthetic fixtures.
 $source = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts'
 $root = Join-Path $PSScriptRoot ('fixture-' + [guid]::NewGuid().ToString('N'))
 $scripts = Join-Path $root 'scripts'
@@ -31,6 +31,11 @@ try {
     $null = New-Item -ItemType Directory -Path $scripts, $data
     Copy-Item -LiteralPath (Join-Path $source 'Compare-IdentityAccess.ps1') -Destination $compare
     Copy-Item -LiteralPath (Join-Path $source 'Import-IdentityData.ps1') -Destination $import
+    foreach ($name in 'Import-GroupCatalog.ps1','GroupPolicy.ps1') {
+        Copy-Item -LiteralPath (Join-Path $source $name) -Destination $scripts
+    }
+    . "$PSScriptRoot/helpers/TestGroupCatalog.ps1"
+    Set-Content -LiteralPath "$data/group-catalog.json" -Value (New-TestGroupCatalogJson)
     @'
 EmployeeId,DisplayName,Department,JobRole,Status
 E1,Test One,Lab,Reader,Active

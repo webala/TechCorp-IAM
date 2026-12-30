@@ -1,4 +1,5 @@
 #Requires -Version 7.4
+. "$PSScriptRoot/TestGroupCatalog.ps1"
 # All writes target a fresh, direct child of the Pester-owned filesystem drive.
 function Get-FixtureDataPath {
     param($Fixture, [string]$Name)
@@ -8,7 +9,7 @@ function Get-FixtureDataPath {
         $Fixture.Root -cne (Join-Path $driveRoot $leaf) -or
         $Fixture.Data -cne (Join-Path $Fixture.Root 'data') -or
         $Name -cnotin @('employees.csv','memberships.csv','role-mappings.json','sod-rules.json',
-                        'privileged-groups.json','report-baseline.json')) {
+                        'privileged-groups.json','report-baseline.json','group-catalog.json')) {
         throw 'Invalid test fixture path.'
     }
     foreach ($directory in $Fixture.Root,$Fixture.Data) {
@@ -78,7 +79,7 @@ function Set-TestReportBaseline {
     # Counts are explicit so an import defect cannot silently bless its own output.
     param($Fixture, [int]$EmployeeCount, [int]$MembershipCount)
     $hashes = @{}
-    foreach ($file in 'role-mappings.json','privileged-groups.json','sod-rules.json') {
+    foreach ($file in 'role-mappings.json','privileged-groups.json','sod-rules.json','group-catalog.json') {
         $hashes[$file] = (Get-FileHash -LiteralPath (Get-FixtureDataPath $Fixture $file) -Algorithm SHA256).Hash
     }
     $expected = @{ EmployeeCount=$EmployeeCount; MembershipCount=$MembershipCount; PolicySha256=$hashes }
@@ -94,12 +95,13 @@ function New-IdentityTestFixture {
     }
     $null = New-Item -ItemType Directory -Path $root,$fixture.Data,$fixture.Reports,$fixture.Scripts -ErrorAction Stop
     if ($CopyScripts) {
-        foreach ($name in 'Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions',
+        foreach ($name in 'GroupPolicy','Import-GroupCatalog','Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions',
                  'Find-AccessConflicts','New-IdentitySecurityReport','Export-IdentityReport') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../../scripts/$name.ps1") -Destination $fixture.Scripts -ErrorAction Stop
         }
     }
     # Hand-built reproduction of the lab conditions, independent of repository data.
+    Write-FixtureData $fixture group-catalog.json (New-TestGroupCatalogJson)
     Set-TestEmployees $fixture @(
         New-TestEmployee EMP001 FinanceOfficer
         New-TestEmployee EMP002 ProcurementOfficer
@@ -138,7 +140,7 @@ function New-IdentityTestFixture {
 function Get-TestSourceText {
     param($Fixture)
     $source = @{}
-    foreach ($file in 'employees.csv','memberships.csv','role-mappings.json','privileged-groups.json','sod-rules.json') {
+    foreach ($file in 'employees.csv','memberships.csv','role-mappings.json','privileged-groups.json','sod-rules.json','group-catalog.json') {
         $source[$file] = [IO.File]::ReadAllText((Get-FixtureDataPath $Fixture $file))
     }
     $source
@@ -148,9 +150,11 @@ function Get-TestSnapshot {
     param($Fixture)
     $source = Get-TestSourceText $Fixture
     $other = $null
-    $employees = @(& "$PSScriptRoot/../../scripts/Compare-IdentityAccess.ps1" -SourceText $source -DirectoryOnly ([ref]$other))
+    $index = $null
+    $employees = @(& "$PSScriptRoot/../../scripts/Compare-IdentityAccess.ps1" -SourceText $source -DirectoryOnly ([ref]$other) -GroupIndex ([ref]$index))
     [pscustomobject]@{
         Employees=$employees; DirectoryOnly=$other
+        GroupIndex=$index
         PrivilegedPolicy=$source['privileged-groups.json']; ConflictPolicy=$source['sod-rules.json']
     }
 }

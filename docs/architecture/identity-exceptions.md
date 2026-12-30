@@ -10,20 +10,21 @@
 
 ```mermaid
 flowchart TD
-    P["Read privileged-groups.json"] --> V{"Policy valid?"}
-    V -->|No| Stop["Stop with an error"]
-    V -->|Yes| C["Run Compare-IdentityAccess.ps1 once"]
-    C -->|Input validation fails| Stop
-    C -->|HR records| H{"IsCompliant is null?"}
+    C["Reconcile once and obtain the group index"] -->|Input validation fails| Stop["Stop with an error"]
+    C -->|Success| V{"Valid privileged policy with only active catalogue names?"}
+    P["Read privileged-groups.json"] --> V
+    V -->|No| Stop
+    V -->|Yes| Process["Classify unresolved and directory-only records"]
+    Process -->|HR records| H{"IsCompliant is null?"}
     H -->|No| Skip["Keep in reconciliation results only"]
     H -->|Yes| R["Review status or role finding"]
-    C -->|DirectoryOnly output| O["Flag orphaned identity"]
+    Process -->|DirectoryOnly output| O["Flag orphaned identity"]
     R --> G["Match observed groups against privileged policy"]
     O --> G
     G --> F["Return severity, evidence and recommended action"]
 ```
 
-The diagram shows a standalone run. The detector calls [Compare-IdentityAccess.ps1](../../scripts/Compare-IdentityAccess.ps1) once with `-DirectoryOnly` to collect unmatched IDs separately. During [security reporting](security-reporting.md#detector-inputs-and-ownership), `-Snapshot` supplies independent records for unresolved employees and directory-only identities, plus the privileged group policy. The detector skips the comparison call. Employees with completed comparisons stay outside the exception report. Ordinary missing and excess access remain visible in reconciliation.
+The diagram shows a standalone run. The detector calls [Compare-IdentityAccess.ps1](../../scripts/Compare-IdentityAccess.ps1) once with `-DirectoryOnly` to collect unmatched IDs separately. During [security reporting](security-reporting.md#detector-inputs-and-ownership), `-Snapshot` supplies independent records for unresolved employees and directory-only identities, plus the privileged group policy and read-only `GroupIndex`. The detector skips the comparison call. Employees with completed comparisons stay outside the exception report. Ordinary missing and excess access remain visible in reconciliation.
 
 ## Exception classification
 
@@ -43,13 +44,13 @@ Retained access after termination and access without a confirmed HR owner warran
 
 The lab defines privileged groups in [privileged-groups.json](../../data/privileged-groups.json). Its current entry is `SG-IT-Admins`. The separate file lets access owners review and update the list without changing detection code. Missing, unreadable or malformed policy files, empty lists and invalid entries stop the report before classification.
 
-The detector trims names and uses an ordinal, case-insensitive hash set. `PrivilegedGroups` contains the matching subset of `ActualGroups` with the observed spelling. An unknown role remains Medium and an invalid status remains High even if privileged groups appear in the evidence.
+Every configured name must resolve to one active [catalogue entry](group-catalog.md#policy-group-references), even when no identity currently holds it. An invalid name could otherwise hide a Critical exposure. The detector trims names and uses an ordinal, case-insensitive hash set. `PrivilegedGroups` contains the matching subset of `ActualGroups` with the observed spelling. An unknown role remains Medium and an invalid status remains High even if privileged groups appear in the evidence.
 
 This model depends on a current list of group names. A renamed group can escape classification. The detector cannot infer nested memberships, direct application grants, active sessions or whether an account can sign in. An empty membership list alone cannot confirm successful offboarding.
 
 ## Synthetic lab results
 
-Run the report from the repository root in PowerShell 7 or later.
+Run the report from the repository root in PowerShell 7.4 or later.
 
 ```powershell
 $exceptions = @(./scripts/Find-IdentityExceptions.ps1)

@@ -204,9 +204,9 @@ The first ten entries retain the supplied IDs. RISK-011 through RISK-016 are add
 | Likelihood | 3 · Possible |
 | Impact | 4 · Major |
 | Inherent risk | 3 × 4 = 12 High |
-| Existing controls | Names must be nonblank and policy bytes must match the baseline. No group catalogue is consulted. |
+| Existing controls | Every policy group name must resolve to one active [catalogue entry](../architecture/group-catalog.md#policy-group-references). The report checks the catalogue and three policies against the baseline. A stale catalogue can still misrepresent the directory. |
 | Current residual risk | 3 × 4 = 12 High |
-| Proposed treatment | Mitigate · Check all policy references against an authoritative catalogue. |
+| Proposed treatment | Mitigate · Verify the catalogue against the authoritative directory and review the [policy reference tests](../../tests/pester/integration/PolicyGroupReferences.Tests.ps1) with the owner. |
 | Target residual risk | 1 × 4 = 4 Low |
 | Risk owner | Directory services owner |
 | Verification | Retired names fail across all policies. Valid empty groups pass. |

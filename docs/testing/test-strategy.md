@@ -109,6 +109,12 @@ RPT-030 writes duplicate role properties as raw JSON so the test harness preserv
 
 For each correction, first confirm that the failing case reached the intended fault. A setup exception is a different failure. Retain the same assertion, apply the correction, rerun the regression filter and then run the full suite. Record the before-and-after results without including sensitive reports in logs.
 
+### Policy group references
+
+The [policy tests](../../tests/pester/integration/PolicyGroupReferences.Tests.ps1) use a catalogue defined independently of the policies. The first run failed 26 of 27 checks. The valid mixed-case control passed. The tests exercise unknown and retired names, duplicate catalogue names, unused roles and both sides of conflict pairs. Matching fixture fingerprints let invalid policies reach the reference checks. A rejected report must publish nothing.
+
+Additional checks cover the first grant to an active group, the read-only detector index and a changed catalogue after capture. Together they verify that a report imports the catalogue once, checks references without relying on current membership and rechecks the source before publication.
+
 ### Detector input isolation
 
 The [isolation suite](../../tests/pester/regression/DetectorIsolation.Tests.ps1) exercises [THR-001](../security/threat-model.md#thr-001) through the report entry point in a disposable project. If a detector returns evidence that contradicts the reference, the report must stop at finding validation and publish nothing. If a local edit leaves the returned evidence valid, the next detector and the report must still see the original data.
@@ -120,7 +126,7 @@ The [isolation suite](../../tests/pester/regression/DetectorIsolation.Tests.ps1)
 | RPT-033 | Replace a nested membership of `EMP004` in the conflict input after detection. | Retain `SG-IT-Admins` and the Critical exception. |
 | RPT-034 | Edit the exception input after classification and inspect the conflict input. | The second detector sees the original grant. All nine findings remain, including two conflicts. |
 | RPT-035 | Substitute administrator access for the directory-only finance grant of `EMP009` before classification. | Reject the incorrect orphan evidence. |
-| RPT-036 | Attempt to replace a source fingerprint in either detector if the map is present. | All six report fingerprints match the original fixture files. |
+| RPT-036 | Attempt to replace a source fingerprint in either detector if the map is present. | All seven report fingerprints match the original fixture files. |
 | RPT-037 | Run both normal detectors. | Match all nine expected finding IDs. |
 | RPT-038 | Count completed comparisons during a combined JSON and CSV export. | Exactly one reconciliation completes and all nine findings remain. |
 | RPT-039 | Inspect both [input contracts](../architecture/security-reporting.md#detector-inputs-and-ownership). | Match the exact allowed fields, two unresolved employees for exceptions, eight employees for conflicts and one directory-only identity for each. |

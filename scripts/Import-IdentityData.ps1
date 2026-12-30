@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.4
 <#
 .SYNOPSIS
     Load the TechCorp lab data for read-only identity reconciliation.
@@ -15,6 +15,9 @@
 [CmdletBinding()]
 param([switch]$AllowEmptyRoleGroups, [hashtable]$SourceText)
 
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'GroupPolicy.ps1')
+$groupIndex = Get-PolicyGroupIndex -SourceText $SourceText
 $dataFolder = Join-Path (Split-Path -Parent $PSScriptRoot) 'data'
 
 function Import-IdentityCsv {
@@ -110,7 +113,9 @@ try {
                     [string]::IsNullOrWhiteSpace($group.GetString())) {
                     throw 'Each mapped group must be a non-empty string.'
                 }
-                $group.GetString()
+                $groupName = $group.GetString().Trim()
+                Assert-PolicyGroup $groupIndex $groupName 'role-mappings.json'
+                $groupName
             }
         )
     }
@@ -123,4 +128,5 @@ finally { $document.Dispose() }
     Employees    = $employees
     Memberships  = $memberships
     RoleMappings = $roleMappings
+    GroupIndex   = $groupIndex
 }

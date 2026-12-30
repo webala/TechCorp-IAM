@@ -9,21 +9,22 @@ The detector reports one `SOD_VIOLATION` per identity and violated rule. It runs
 | Input | Assumed owner | How the detector uses it |
 | --- | --- | --- |
 | [sod-rules.json](../../data/sod-rules.json) | Business process owners and IAM | Defines prohibited pairs and the severity of each violation. See the [SoD rules reference](sod-rules.md). |
+| [Group catalogue](group-catalog.md#policy-group-references) | Directory services and group owners | Resolves both names in every rule to distinct active groups. |
 | [Directory memberships](../../data/memberships.csv) | Directory administrators | Supplies observed groups for each employee ID. Both groups must appear for the same ID. |
 | [HR records](../../data/employees.csv) and [role mappings](../../data/role-mappings.json) | HR and business role owners | Required by the [reconciliation engine](identity-reconciliation.md). Expected groups alone cannot trigger a violation. |
 
-In a standalone run, the detector calls [Compare-IdentityAccess.ps1](../../scripts/Compare-IdentityAccess.ps1) once. During [security reporting](security-reporting.md#detector-inputs-and-ownership), `-Snapshot` supplies the SoD policy and each identity's ID and copied membership array. The detector skips the comparison call. Both paths check `ActualGroups` for compliant and non-compliant employees, unknown roles, invalid statuses, terminated employees and directory-only identities. A skipped role comparison still supplies evidence for SoD detection.
+In a standalone run, the detector calls [Compare-IdentityAccess.ps1](../../scripts/Compare-IdentityAccess.ps1) once. During [security reporting](security-reporting.md#detector-inputs-and-ownership), `-Snapshot` supplies the SoD policy, the read-only `GroupIndex` and each identity's ID and copied membership array. The detector skips the comparison call. Both paths check `ActualGroups` for compliant and non-compliant employees, unknown roles, invalid statuses, terminated employees and directory-only identities. A skipped role comparison still supplies evidence for SoD detection.
 
 ## How the detector evaluates a policy in a standalone run
 
 ```mermaid
 flowchart TD
-    P["Read and validate all SoD rules"] --> V{"Valid policy?"}
-    V -->|No| Stop["Stop with an error"]
+    C["Reconcile once and obtain the group index"] -->|Invalid inputs| Stop["Stop with an error"]
+    C -->|Success| V{"Valid rules with two active groups per pair?"}
+    P["Read all SoD rules"] --> V
+    V -->|No| Stop
     V -->|Yes| I["Index each rule under both groups"]
-    I --> C["Run identity reconciliation"]
-    C -->|Invalid inputs| Stop
-    C -->|HR and directory-only results| G{"At least two observed groups?"}
+    I -->|HR and directory-only results| G{"At least two observed groups?"}
     G -->|No| Skip["No finding for this identity"]
     G -->|Yes| R["Collect unique candidate rules"]
     R --> M{"Any complete pairs?"}
@@ -45,7 +46,7 @@ The index uses space proportional to the number of rules. It saves work when an 
 
 ## Synthetic lab results
 
-Run from the repository root in PowerShell 7 or later. Collecting the results in an array keeps the JSON shape consistent for zero, one or many findings.
+Run from the repository root in PowerShell 7.4 or later. Collecting the results in an array keeps the JSON shape consistent for zero, one or many findings.
 
 ```powershell
 $conflicts = @(./scripts/Find-AccessConflicts.ps1)

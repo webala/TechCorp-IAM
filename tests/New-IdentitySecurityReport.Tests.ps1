@@ -15,13 +15,14 @@ $run = Join-Path $scripts 'New-IdentitySecurityReport.ps1'
 $hr = Join-Path $data 'employees.csv'
 $members = Join-Path $data 'memberships.csv'
 $roles = Join-Path $data 'role-mappings.json'
+$catalog = Join-Path $data 'group-catalog.json'
 $sod = Join-Path $data 'sod-rules.json'
 $privileged = Join-Path $data 'privileged-groups.json'
 $baseline = Join-Path $data 'report-baseline.json'
 
 function Set-TestBaseline([int]$Employees, [int]$Memberships) {
     $hashes = @{}
-    foreach ($path in $roles,$privileged,$sod) {
+    foreach ($path in $roles,$privileged,$sod,$catalog) {
         $hashes[(Split-Path -Leaf $path)] = (Get-FileHash -LiteralPath $path).Hash
     }
     @{EmployeeCount=$Employees; MembershipCount=$Memberships; PolicySha256=$hashes} |
@@ -40,7 +41,9 @@ function Assert-Blocked([string]$Label) {
 $null = New-Item -ItemType Directory -Path $root
 try {
     $null = New-Item -ItemType Directory -Path $data,$scripts,$reports
-    foreach ($name in 'Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions','Find-AccessConflicts','New-IdentitySecurityReport','Export-IdentityReport') {
+    . "$PSScriptRoot/helpers/TestGroupCatalog.ps1"
+    Set-Content -LiteralPath $catalog -Value (New-TestGroupCatalogJson)
+    foreach ($name in 'Import-GroupCatalog','GroupPolicy','Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions','Find-AccessConflicts','New-IdentitySecurityReport','Export-IdentityReport') {
         $src = Join-Path $project "scripts/$name.ps1"
         if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $scripts }
     }

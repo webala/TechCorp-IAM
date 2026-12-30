@@ -90,7 +90,7 @@ if ($Snapshot.PSObject.Properties['SourceSha256']) {
 '@
         }
         $r = & $run
-        $r.Metadata.SourceSha256.Count | Should-Be 6
+        $r.Metadata.SourceSha256.Count | Should-Be 7
         foreach ($file in $r.Metadata.DataSources) {
             $hash = (Get-FileHash -LiteralPath (Get-FixtureDataPath $f $file) -Algorithm SHA256).Hash
             $r.Metadata.SourceSha256[$file] | Should-Be $hash
@@ -130,7 +130,7 @@ Assert-Fields $Snapshot.DirectoryOnly[0] $observedFields
 '@
         foreach ($path in $exceptions,$conflicts) { Add-Content -LiteralPath $path -Value $contract }
         Add-Content -LiteralPath $exceptions -Value @'
-Assert-Fields $Snapshot @('Employees','DirectoryOnly','PrivilegedPolicy')
+Assert-Fields $Snapshot @('Employees','DirectoryOnly','PrivilegedPolicy','GroupIndex')
 if ($Snapshot.Employees.Count -ne 2) { throw 'Unexpected review count.' }
 foreach ($row in $Snapshot.Employees) {
     Assert-Fields $row ($observedFields + @('EmploymentStatus','IsCompliant','Findings'))
@@ -138,7 +138,7 @@ foreach ($row in $Snapshot.Employees) {
 }
 '@
         Add-Content -LiteralPath $conflicts -Value @'
-Assert-Fields $Snapshot @('Employees','DirectoryOnly','ConflictPolicy')
+Assert-Fields $Snapshot @('Employees','DirectoryOnly','ConflictPolicy','GroupIndex')
 if ($Snapshot.Employees.Count -ne 8) { throw 'Unexpected employee count.' }
 foreach ($row in $Snapshot.Employees) { Assert-Fields $row $observedFields }
 '@

@@ -6,7 +6,7 @@ The main security decision is whether an analyst can rely on a successful report
 
 ## System and scope
 
-[New-IdentitySecurityReport.ps1](../../scripts/New-IdentitySecurityReport.ps1) captures six local files, reconciles HR records with observed directory groups, checks identity exceptions and separation of duties (SoD), then returns a report. It can also publish files. The assessment reads identity data without changing entitlements. It has no live directory connection or payment approval function.
+[New-IdentitySecurityReport.ps1](../../scripts/New-IdentitySecurityReport.ps1) captures seven local files, reconciles HR records with observed directory groups, checks identity exceptions and separation of duties (SoD), then returns a report. It can also publish files. The assessment reads identity data without changing entitlements. It has no live directory connection or payment approval function.
 
 The model covers input selection, local parsing, policy interpretation, in-process data exchange, validation, aggregation, export and the handoff to a reviewer. Upstream export generation, the actual permissions behind groups, authentication infrastructure, transaction history, access changes and downstream ticket systems are outside the engine. Their interfaces still affect the reliability of its conclusions. Standalone detector calls lack the full report's publication checks.
 
@@ -33,7 +33,7 @@ C means confidentiality, I integrity and A availability. High means compromise c
 | ID | Asset | C | I | A | Why it matters |
 | --- | --- | --- | --- | --- | --- |
 | A1 | HR and membership exports | High | High | High | Link identity, employment and grants. Omitted rows change decisions. |
-| A2 | Role mappings, privileged groups and SoD rules | Medium | High | High | Define expected and incompatible access. |
+| A2 | Group catalogue, role mappings, privileged groups and SoD rules | Medium | High | High | Define expected and incompatible access. |
 | A3 | Baseline counts and approved policy fingerprints | Low | High | High | Determine which inputs pass the report gate. |
 | A4 | Installed scripts and runner privileges | High | High | High | The execution identity can read evidence and publish results. |
 | A5 | Reconciled snapshot and detector evidence | High | High | High | The report uses one reference to validate findings and calculate compliance. |
@@ -46,11 +46,11 @@ C means confidentiality, I integrity and A availability. High means compromise c
 ```mermaid
 flowchart TD
     HR["HR and directory custodians"] -->|TB1| CSV[("employees.csv and memberships.csv")]
-    Owners["Policy owners and baseline reviewer"] -->|TB2| POL[("Role, privilege and SoD policies plus baseline")]
-    Operator["Operator and installed scripts"] -->|TB3 workspace and format| Read["Read six files and check policy hashes against baseline"]
+    Owners["Policy owners and baseline reviewer"] -->|TB2| POL[("Catalogue, role, privilege and SoD policies plus baseline")]
+    Operator["Operator and installed scripts"] -->|TB3 workspace and format| Read["Read seven files and check policy hashes against baseline"]
     CSV --> Read
     POL --> Read
-    Read --> Compare["Import, reconcile once and verify counts"]
+    Read --> Compare["Validate group references, reconcile once and verify counts"]
     Compare --> Snap[("Report-owned snapshot and source hashes")]
     Snap --> ExInput["Copy unresolved and directory-only records with privilege policy"]
     Snap --> SoDInput["Copy IDs and observed groups for all identities with SoD policy"]
@@ -59,7 +59,7 @@ flowchart TD
     Snap -->|Drift and reference evidence| Check["Validate findings and aggregate risk"]
     Exceptions -->|Evidence and privilege set| Check
     Conflicts -->|Hits and completion flag| Check
-    Check --> Verify["Recheck six source hashes"]
+    Check --> Verify["Recheck seven source hashes"]
     Verify -->|Default| Return["Return report object"]
     Verify -->|Export requested| Stage["Stage JSON or CSV or both with checksums"]
     Stage -->|TB5 directory rename| Store[("Private run directory")]
@@ -218,10 +218,10 @@ Each scenario has one primary category. **Open** means a gap remains. **Mitigate
 | Affected asset | A2 · Group references |
 | Trust boundary | TB2 |
 | Threat scenario | A renamed or misspelled group stays in a rule or privilege list. Exact name matching silently misses the real grant. |
-| Preconditions | An approved file contains a well-formed name absent from the authoritative catalogue. |
+| Preconditions | An approved policy and stale catalogue both retain a name that has changed in the directory. |
 | Business impact | Privileged access can be underrated or a conflict missed across many identities. |
-| Existing controls | Names must be nonblank and policy bytes must match the baseline. No group catalogue is consulted. |
-| Proposed mitigation | Validate every mapping, privilege and rule reference against a versioned directory catalogue, including valid empty groups. |
+| Existing controls | Every policy group name must resolve to one active [catalogue entry](../architecture/group-catalog.md#policy-group-references). The report checks the catalogue and three policies against the baseline. A stale catalogue can still misrepresent the directory. |
+| Proposed mitigation | Have directory owners verify catalogue freshness and completeness independently, including active groups with zero members. |
 | Verification | Reject a retired name in each policy type. Accept an existing group with zero members and detect its first synthetic grant. |
 | Status | Open |
 

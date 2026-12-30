@@ -1,0 +1,44 @@
+[
+  {
+    "GroupId": "GRP-001",
+    "DisplayName": "SG-Procurement-Officers",
+    "Owner": "Procurement",
+    "Status": "Active"
+  },
+  {
+    "GroupId": "GRP-002",
+    "DisplayName": "SG-Finance-Officers",
+    "Owner": "Finance",
+    "Status": "Active"
+  },
+  {
+    "GroupId": "GRP-003",
+    "DisplayName": "SG-Finance-Managers",
+    "Owner": "Finance",
+    "Status": "Active"
+  },
+  {
+    "GroupId": "GRP-004",
+    "DisplayName": "SG-Auditors",
+    "Owner": "Internal Audit",
+    "Status": "Active"
+  },
+  {
+    "GroupId": "GRP-005",
+    "DisplayName": "SG-IT-Admins",
+    "Owner": "IT Operations",
+    "Status": "Active"
+  },
+  {
+    "GroupId": "GRP-006",
+    "DisplayName": "SG-Finance-Directors",
+    "Owner": "Finance",
+    "Status": "Active"
+  },
+  {
+    "GroupId": "GRP-007",
+    "DisplayName": "SG-Legacy-Finance",
+    "Owner": "Finance",
+    "Status": "Retired"
+  }
+]

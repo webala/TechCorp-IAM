@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.4
 # Run with pwsh -NoProfile -File ./tests/Find-IdentityExceptions.Tests.ps1
 [CmdletBinding()]
 param()
@@ -26,7 +26,9 @@ $policy = Join-Path $data 'privileged-groups.json'
 $null = New-Item -ItemType Directory -Path $root
 try {
     $null = New-Item -ItemType Directory -Path $scripts, $data
-    foreach ($name in 'Import-IdentityData.ps1','Compare-IdentityAccess.ps1','Find-IdentityExceptions.ps1') {
+    . "$PSScriptRoot/helpers/TestGroupCatalog.ps1"
+    Set-Content -LiteralPath "$data/group-catalog.json" -Value (New-TestGroupCatalogJson)
+    foreach ($name in 'Import-GroupCatalog.ps1','GroupPolicy.ps1','Import-IdentityData.ps1','Compare-IdentityAccess.ps1','Find-IdentityExceptions.ps1') {
         Copy-Item -LiteralPath (Join-Path $source $name) -Destination $scripts
     }
     @'

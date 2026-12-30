@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.4
 using namespace System.Collections.Generic
 using namespace System.Text.Json
 
@@ -20,6 +20,7 @@ using namespace System.Text.Json
 param([pscustomobject]$Snapshot, [ref]$Completed)
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'GroupPolicy.ps1')
 if ($null -ne $Completed) { $Completed.Value = $false }
 $comparer = [StringComparer]::OrdinalIgnoreCase
 
@@ -79,7 +80,9 @@ function Import-ConflictRules {
                 if ($group.ValueKind -ne [JsonValueKind]::String -or [string]::IsNullOrWhiteSpace($group.GetString())) {
                     throw "Rule $number requires non-empty group names."
                 }
-                $group.GetString().Trim()
+                $name = $group.GetString().Trim()
+                Assert-PolicyGroup $groupIndex $name 'sod-rules.json'
+                $name
             }
 
             # Order only the lookup keys. Keep the policy's original order for reporting.
@@ -98,15 +101,15 @@ function Import-ConflictRules {
     }
 }
 
-function Get-ObservedIdentity {
-    if ($null -ne $Snapshot) {
-        $Snapshot.Employees
-        $Snapshot.DirectoryOnly
-        return
-    }
-    $directoryOnly = $null
-    & (Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1') -DirectoryOnly ([ref]$directoryOnly)
-    $directoryOnly
+if ($null -ne $Snapshot) {
+    $groupIndex = $Snapshot.GroupIndex
+    $employees = $Snapshot.Employees
+    $directoryOnly = $Snapshot.DirectoryOnly
+}
+else {
+    $groupIndex = $directoryOnly = $null
+    $compare = Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1'
+    $employees = @(& $compare -DirectoryOnly ([ref]$directoryOnly) -GroupIndex ([ref]$groupIndex))
 }
 
 # Finish validating every rule before emitting any findings.
@@ -124,7 +127,7 @@ for ($position = 0; $position -lt $rules.Count; $position++) {
     }
 }
 
-Get-ObservedIdentity | ForEach-Object {
+& { $employees; $directoryOnly } | ForEach-Object {
     $identity = $_
     if ($identity.ActualGroups.Count -lt 2) { return }
 
