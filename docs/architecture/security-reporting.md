@@ -31,7 +31,9 @@ flowchart TD
     P -->|Yes| A{"Every policy reference resolves to one active group?"}
     A -->|No| Stop
     A -->|Yes| R["Reconcile once and retain directory-only identities"]
-    R --> Ref[("Report-owned reconciliation results, policies and hashes")]
+    R --> Evidence{"Unknown grants retained under the right IDs and excluded from approved access?"}
+    Evidence -->|No| Stop
+    Evidence -->|Yes| Ref[("Report-owned reconciliation results, policies and hashes")]
     Ref --> E["Copy review records and directory-only IDs with privilege policy"]
     E --> Ex{"Exception detection complete and privilege set correct?"}
     Ex -->|No| Stop
@@ -57,7 +59,7 @@ flowchart TD
 
 **Correctness.** After the integrity checks, the importer parses the captured catalogue once. The [shared policy validators](../../scripts/GroupPolicy.ps1) check the structure of all three policies, then resolve every group name against the read-only catalogue index. Standalone runs and reports both reject malformed UTF-8 in policy files. Substituting a replacement character could accidentally match a different group. An approved SoD rule can still contain an unsupported `Enabled` field or name a retired group. Either error stops the assessment before reconciliation or detector calls. The [policy order tests](../../tests/pester/regression/ReportPolicyOrder.Tests.ps1) exercise this boundary with synthetic inputs.
 
-The [reconciliation engine](identity-reconciliation.md) receives only validated employee records, memberships and role mappings. It builds the membership index once. The reporting engine keeps the result as its reference for access drift, validation, compliance totals and report generation. It supplies each detector with a projection, a new set of records containing only the fields that detector uses.
+The [reconciliation engine](identity-reconciliation.md) receives validated employee records, memberships, role mappings and the read-only group index. It builds the membership index once. The reporting engine keeps the result as its reference for access drift, validation, compliance totals and report generation. It supplies each detector with a projection, a new set of records containing only the fields that detector uses.
 
 Each unresolved or directory-only identity must have exactly one final exception. The exception detector also returns the validated privileged group set. The conflict detector signals completion even when it finds no violations. The engine checks source fingerprints again before accepting the report. A baseline mismatch, failed control, duplicate finding ID or inconsistent snapshot invalidates the run. Never interpret a failed run as zero findings or carry forward yesterday's compliance rate.
 
@@ -77,6 +79,8 @@ Neither detector receives the source fingerprint map, expected groups, missing o
 The extra work grows linearly with the identities examined and the membership entries copied. The exception projection limits copying to identities needing review. The SoD projection still covers every identity. Neither requires another import or reconciliation. Large group populations can still increase memory use.
 
 ### Evidence checks before publication
+
+Before reconciliation, the report records unknown grants by employee ID from the captured directory rows. Before either detector runs, the report checks those grants against [reconciliation results](identity-reconciliation.md#unknown-observed-groups). A dropped grant, reassignment to another identity or false approval stops publication. An unknown name alone remains valid evidence.
 
 A control can finish successfully and still supply contradictory evidence. Before reconciliation, the report retains its own lookup of validated SoD rules and privileged groups. Every referenced name is checked against the group index, even for groups with no observed memberships. It checks the privilege list returned by the exception detector against that independent set. The report then indexes the existing reconciliation results by employee ID to verify findings without running reconciliation again.
 
@@ -145,6 +149,8 @@ Every item in `Findings` follows the same schema.
 | `IdentityException` | `TERMINATED_NO_GROUP_ACCESS` | Informational. No investigation flag. |
 | `IdentityException` | `UNKNOWN_ROLE`, `INVALID_STATUS` | Medium for an unknown role and High for an invalid status. |
 | `SeparationOfDuties` | `SOD_VIOLATION` | Preserve the [configured severity](sod-rules.md) and emit one finding per violated rule. |
+
+Unknown observed groups remain in `AffectedGroups` on the existing excess access or identity exception finding. The report recommends investigation without counting the same grant twice or assigning a new severity.
 
 An employee can have both drift findings. Compliant employees generate no drift. The exception detector classifies unresolved results and supplies the severity and investigation flag. Its final termination finding replaces `PENDING_TERMINATION_REVIEW`. SoD checks use actual memberships across every identity category, even when compliance is unknown.
 

@@ -47,7 +47,7 @@ $name = ' SG-Legacy-Finance '
 $catalog.ByName[$name.Trim()].Status   # Retired
 ```
 
-See the [importer tests](../../tests/pester/integration/Import-GroupCatalog.Tests.ps1) for valid and rejected inputs.
+See the [importer tests](../../tests/pester/integration/Import-GroupCatalog.Tests.ps1) for valid and rejected inputs. The [test coverage map](../testing/test-strategy.md#catalogue-and-policy-coverage) links catalogue, policy and reporting scenarios to their suites.
 
 ## Policy group references
 
@@ -65,7 +65,7 @@ flowchart TD
     A -->|Yes| Use["Evaluate observed access"]
 ```
 
-For example, `SG-IT-Admins` is active. `SG-Legacy-Finance` fails policy validation because it is retired. An active group can have zero members. The [policy reference tests](../../tests/pester/integration/PolicyGroupReferences.Tests.ps1) verify that the first grant of `SG-Finance-Directors` triggers a synthetic conflict when paired with `SG-Finance-Officers`. Observed memberships remain evidence even if a group is unknown or retired.
+For example, `SG-IT-Admins` is active. `SG-Legacy-Finance` fails policy validation because it is retired. An active group can have zero members. The [policy reference tests](../../tests/pester/integration/PolicyGroupReferences.Tests.ps1) verify that the first grant of `SG-Finance-Directors` triggers a synthetic conflict when paired with `SG-Finance-Officers`. A name absent from the catalogue stops policy validation. In directory data, [reconciliation](identity-reconciliation.md#unknown-observed-groups) retains that grant in both `ActualGroups` and `UnknownObservedGroups`. A retired name stays in `ActualGroups` as a known, unapproved grant.
 
 ## Security and analyst decisions
 

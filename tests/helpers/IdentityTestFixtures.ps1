@@ -166,7 +166,10 @@ function Invoke-TestReport {
 }
 
 function Assert-ReportRejected {
-    param($Fixture, [switch]$Copied, [string]$Stage='*')
+    param(
+        $Fixture, [switch]$Copied, [string]$Stage='*',
+        [ValidateSet('Json','Csv','Both')][string]$Format='Both'
+    )
     $null = Get-FixtureDataPath $Fixture 'report-baseline.json'
     if ($Fixture.Scripts -cne (Join-Path $Fixture.Root 'scripts') -or
         $Fixture.Reports -cne (Join-Path $Fixture.Root 'reports')) { throw 'Invalid fixture.' }
@@ -174,11 +177,11 @@ function Assert-ReportRejected {
     $message = $null
     try {
         if ($Copied) {
-            & "$($Fixture.Scripts)/New-IdentitySecurityReport.ps1" -ExportFormat Both |
+            & "$($Fixture.Scripts)/New-IdentitySecurityReport.ps1" -ExportFormat $Format |
                 ForEach-Object { $received.Add($_) }
         }
         else {
-            Invoke-TestReport $Fixture Both | ForEach-Object { $received.Add($_) }
+            Invoke-TestReport $Fixture $Format | ForEach-Object { $received.Add($_) }
         }
     }
     catch { $message = $_.Exception.Message }

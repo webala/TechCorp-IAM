@@ -31,7 +31,9 @@ flowchart TD
     Mappings[Role mapping policy] --> Policy
     Policy -->|No| Stop
     Policy -->|Yes| Index[Build role and membership indexes]
-    Index --> Correlate[Match each HR employee by ID]
+    Index --> Observe["Keep every grant and flag names absent from the catalogue"]
+    Catalogue --> Observe
+    Observe --> Correlate[Match each HR employee by ID]
     Correlate --> Check{Active with a mapped role?}
     Check -->|Yes| Compare[Compare expected and actual groups]
     Check -->|No| Skip[Retain actual groups and record reason]
@@ -84,11 +86,11 @@ Converting a JSON object directly to a dictionary can discard an earlier definit
 
 [Compare-IdentityAccess.ps1](../../scripts/Compare-IdentityAccess.ps1) uses the following sequence.
 
-1. **Index once.** Build two dictionaries keyed by role name and employee ID. Each value is a `HashSet[string]` of distinct groups. Repeated memberships collapse into a single entitlement.
+1. **Index once.** Build two dictionaries keyed by role name and employee ID. Each value is a `HashSet[string]` of distinct groups. Repeated memberships collapse into a single entitlement. A third dictionary stores lists of unknown names only for IDs with such grants.
 2. **Normalise and correlate.** Trim surrounding whitespace and use `OrdinalIgnoreCase` for IDs, roles, groups and statuses. Reject role names that collide after normalisation. Look up each HR employee's actual groups, using an empty set if the ID has no membership rows. Remove the matched key from the in-memory membership index even if comparison will be skipped.
 3. **Check status before role.** Terminated employees receive `PENDING_TERMINATION_REVIEW`. Any status other than `Active` or `Terminated` yields `INVALID_STATUS`. Active employees without a matching role receive `UNKNOWN_ROLE`.
 4. **Compare eligible employees.** Compute the following sets for active employees with recognised roles. The engine copies the sets before calling `ExceptWith` or `IntersectWith` because these operations change their receiver. This preserves the role policy for the next employee.
-5. **Collect unmatched IDs.** After processing HR, the remaining membership entries contain only directory-only identities. Callers can capture their `EmployeeId` and `ActualGroups` through the optional `-DirectoryOnly` reference.
+5. **Collect unmatched IDs.** After processing HR, the remaining membership entries contain only directory-only identities. Callers can capture their `EmployeeId`, `ActualGroups` and `UnknownObservedGroups` through the optional `-DirectoryOnly` reference.
 
 | Calculation | Output | Interpretation |
 | --- | --- | --- |
@@ -98,7 +100,7 @@ Converting a JSON object directly to a dictionary can discard an earlier definit
 
 ### Reading a result
 
-Each employee result includes `EmployeeId`, `JobRole`, `EmploymentStatus`, `ExpectedGroups`, `ActualGroups`, the three calculated sets, a `Findings` array and `IsCompliant`.
+Each employee result includes `EmployeeId`, `JobRole`, `EmploymentStatus`, `ExpectedGroups`, `ActualGroups`, `UnknownObservedGroups`, the three calculated sets, a `Findings` array and `IsCompliant`.
 
 | `IsCompliant` | Meaning | Findings |
 | --- | --- | --- |
@@ -108,6 +110,14 @@ Each employee result includes `EmployeeId`, `JobRole`, `EmploymentStatus`, `Expe
 
 When comparison is skipped, `ExpectedGroups` and all three calculated sets are `$null`. `ActualGroups` remains an array. Use `$null -eq $_.IsCompliant` in a PowerShell filter because `-not $_.IsCompliant` also selects non-compliant employees.
 
+### Unknown observed groups
+
+An unknown policy name stops validation. An unknown directory name stays in `ActualGroups` and also appears in `UnknownObservedGroups`. This string array is empty when every observed name appears in the catalogue. Repeated names collapse after trimming and ordinal case-insensitive comparison, keeping the first observed spelling. A retired group is known but cannot be approved.
+
+For an active employee with a mapped role, every unknown grant belongs in `ExcessGroups`. It cannot appear in `ExpectedGroups` or `MatchedGroups`, and `IsCompliant` is `$false`. When comparison is skipped, compliance stays `$null`. Directory-only identities retain both evidence arrays for investigation.
+
+In the [synthetic tests](../../tests/pester/regression/UnknownObservedGroups.Tests.ps1), `E1` has the `Reader` role and holds `Read` and `SG-Unlisted`. Only `Read` matches. The report includes `SG-Unlisted` in one High `EXCESS_ACCESS` finding. Analysts should ask the directory owner to verify the grant and catalogue freshness and obtain access owner approval before any change.
+
 ## Synthetic results
 
 Run from the repository root in PowerShell 7.4 or later.
@@ -115,7 +125,7 @@ Run from the repository root in PowerShell 7.4 or later.
 ```powershell
 $directoryOnly = $null
 $results = @(./scripts/Compare-IdentityAccess.ps1 -DirectoryOnly ([ref]$directoryOnly))
-$results | Select-Object EmployeeId, Findings, IsCompliant, MissingGroups, ExcessGroups
+$results | Select-Object EmployeeId, Findings, IsCompliant, MissingGroups, ExcessGroups, UnknownObservedGroups
 $directoryOnly
 ```
 

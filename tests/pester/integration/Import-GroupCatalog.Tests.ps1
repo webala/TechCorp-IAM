@@ -31,12 +31,12 @@ Describe 'Group catalogue import' -Tag Integration {
 
     It '<Id> rejects <Case>' -Tag Negative -ForEach @(
         @{Id='CAT-002'; Case='empty input'; Json=''}
-        @{Id='CAT-002'; Case='malformed JSON'; Json='[{'}
+        @{Id='CAT-002'; Case='malformed JSON (CAT-T03)'; Json='[{'}
         @{Id='CAT-002'; Case='a trailing comma'; Json='[{},]'}
         @{Id='CAT-002'; Case='comments'; Json='[/*comment*/{}]'}
         @{Id='CAT-003'; Case='an object root'; Json='{}'}
         @{Id='CAT-003'; Case='a null root'; Json='null'}
-        @{Id='CAT-004'; Case='an empty array'; Json='[]'}
+        @{Id='CAT-004'; Case='an empty array (CAT-T02)'; Json='[]'}
         @{Id='CAT-005'; Case='a scalar entry'; Json='["G1"]'}
         @{Id='CAT-005'; Case='a nested array'; Json='[[]]'}
         @{Id='CAT-005'; Case='a null entry'; Json='[null]'}
@@ -45,7 +45,7 @@ Describe 'Group catalogue import' -Tag Integration {
         { & $implementation -Path $path } | Should-Throw "$Id*"
     }
 
-    It 'CAT-006 requires <Field>' -Tag Negative -ForEach @(
+    It 'CAT-T04 CAT-006 requires <Field>' -Tag Negative -ForEach @(
         @{Field='GroupId'}, @{Field='DisplayName'}, @{Field='Owner'}, @{Field='Status'}
     ) {
         $row = $first | ConvertFrom-Json -AsHashtable
@@ -57,20 +57,20 @@ Describe 'Group catalogue import' -Tag Integration {
     It '<Id> rejects <Case>' -Tag Negative -ForEach @(
         @{Id='CAT-002'; Case='an unpaired surrogate in a value'; Old='"Lab"'; New='"\uD800"'}
         @{Id='CAT-002'; Case='an unpaired surrogate in a key'; Old='"Owner"'; New='"\uD800"'}
-        @{Id='CAT-007'; Case='a blank ID'; Old='"G1"'; New='" \t "'}
+        @{Id='CAT-007'; Case='a blank ID (CAT-T05)'; Old='"G1"'; New='" \t "'}
         @{Id='CAT-007'; Case='an empty name'; Old='"Readers"'; New='""'}
         @{Id='CAT-007'; Case='a null owner'; Old='"Lab"'; New='null'}
-        @{Id='CAT-007'; Case='a numeric ID'; Old='"G1"'; New='1'}
+        @{Id='CAT-007'; Case='a numeric ID (CAT-T13)'; Old='"G1"'; New='1'}
         @{Id='CAT-007'; Case='an array name'; Old='"Readers"'; New='["A"]'}
         @{Id='CAT-007'; Case='an object owner'; Old='"Lab"'; New='{}'}
         @{Id='CAT-007'; Case='a boolean status'; Old='"Active"'; New='true'}
-        @{Id='CAT-010'; Case='an unknown status'; Old='"Active"'; New='"Disabled"'}
+        @{Id='CAT-010'; Case='an unknown status (CAT-T10)'; Old='"Active"'; New='"Disabled"'}
         @{Id='CAT-010'; Case='a mis-cased status'; Old='"Active"'; New='"active"'}
         @{Id='CAT-010'; Case='a padded status'; Old='"Active"'; New='" Active "'}
         @{Id='CAT-010'; Case='a hidden null in status'; Old='"Active"'; New='"Act\u0000ive"'}
-        @{Id='CAT-011'; Case='an extra field'; Old='}'; New=',"Allow":true}'}
+        @{Id='CAT-011'; Case='an extra field (CAT-T11)'; Old='}'; New=',"Allow":true}'}
         @{Id='CAT-011'; Case='a mis-cased field'; Old='"Owner"'; New='"owner"'}
-        @{Id='CAT-012'; Case='a repeated status'; Old='}'; New=',"Status":"Retired"}'}
+        @{Id='CAT-012'; Case='a repeated status (CAT-T12)'; Old='}'; New=',"Status":"Retired"}'}
         @{Id='CAT-012'; Case='a case variant'; Old='}'; New=',"OWNER":"Other"}'}
         @{Id='CAT-012'; Case='an escaped duplicate'; Old='}'; New=',"Gr\u006fupId":"G2"}'}
     ) {
@@ -79,12 +79,14 @@ Describe 'Group catalogue import' -Tag Integration {
     }
 
     It '<Id> blocks <Case>' -Tag Negative -ForEach @(
-        @{Id='CAT-008'; Case='a repeated ID'; Key='G1'; Name='Other'; State='Active'; Reverse=$false}
-        @{Id='CAT-009'; Case='a repeated name'; Key='G2'; Name='Readers'; State='Active'; Reverse=$false}
+        @{Id='CAT-008'; Case='a repeated ID (CAT-T06)'; Key='G1'; Name='Other'; State='Active'; Reverse=$false}
+        @{Id='CAT-009'; Case='a repeated name (CAT-T07)'; Key='G2'; Name='Readers'; State='Active'; Reverse=$false}
+        @{Id='CAT-009'; Case='a case-only duplicate name (CAT-T08)'; Key='G2'; Name='READERS'; State='Active'; Reverse=$false}
+        @{Id='CAT-009'; Case='a padded duplicate name (CAT-T09)'; Key='G2'; Name=' Readers '; State='Active'; Reverse=$false}
         @{Id='CAT-008'; Case='a padded mixed-case ID'; Key=' g1 '; Name='Other'; State='Active'; Reverse=$false}
         @{Id='CAT-009'; Case='a padded mixed-case name'; Key='G2'; Name=' READERS '; State='Active'; Reverse=$false}
         @{Id='CAT-014'; Case='reuse of a retired ID'; Key=' g1 '; Name='Other'; State='Retired'; Reverse=$true}
-        @{Id='CAT-014'; Case='reuse of a retired name'; Key='G2'; Name=' readers '; State='Retired'; Reverse=$true}
+        @{Id='CAT-014'; Case='reuse of a retired name (CAT-T15)'; Key='G2'; Name=' readers '; State='Retired'; Reverse=$true}
         @{Id='CAT-014'; Case='an ID collision with retirement last'; Key='G1'; Name='Other'; State='Retired'; Reverse=$false}
         @{Id='CAT-014'; Case='a name collision with retirement last'; Key='G2'; Name='Readers'; State='Retired'; Reverse=$false}
     ) {
@@ -95,7 +97,7 @@ Describe 'Group catalogue import' -Tag Integration {
         { & $implementation -Path $path } | Should-Throw $expected
     }
 
-    It 'CAT-013 trims edges, preserves spelling and indexes a single group both ways' {
+    It 'CAT-T01 CAT-013 trims edges, preserves spelling and indexes a single group both ways' {
         Set-Content -LiteralPath $path -Value '[{"Owner":" Lab ","Status":"Active","DisplayName":" Team  A\t","GroupId":" g1 "}]'
         $catalog = & $implementation -Path $path
         ($catalog.Groups -is [array]) | Should-BeTrue
@@ -109,7 +111,7 @@ Describe 'Group catalogue import' -Tag Integration {
         $catalog.ByName.ContainsKey('Team A') | Should-BeFalse
     }
 
-    It 'CAT-014 retains retired records in file order and in both indexes' {
+    It 'CAT-T14 CAT-014 retains retired records in file order and in both indexes' {
         $second = '{"GroupId":"G2","DisplayName":"Legacy","Owner":"Lab","Status":"Retired"}'
         Set-Content -LiteralPath $path -Value "[$first,$second]"
         $catalog = & $implementation -Path $path

@@ -6,7 +6,8 @@ using namespace System.Collections.Generic
     Compare role entitlements with directory memberships, returning one object per HR employee.
 .DESCRIPTION
     A null expected set means the employee was not evaluated. An empty array
-    means the role explicitly grants no groups. No directory changes are made.
+    means the role explicitly grants no groups. UnknownObservedGroups identifies
+    grants absent from the catalogue without filtering ActualGroups.
 .PARAMETER DirectoryOnly
     Optional reference to receive directory-only identities.
 .PARAMETER SourceText
@@ -36,6 +37,8 @@ if ($null -ne $DirectoryOnly) { $DirectoryOnly.Value = $null }
 if ($null -ne $GroupIndex) { $GroupIndex.Value = $null }
 if ($PSCmdlet.ParameterSetName -eq 'Report') {
     $data = $Snapshot
+    . (Join-Path $PSScriptRoot 'GroupPolicy.ps1')
+    Assert-PolicyReferences -Index $data.GroupIndex -RoleMappings $data.RoleMappings
 }
 else {
     $data = & (Join-Path $PSScriptRoot 'Import-IdentityData.ps1') -AllowEmptyRoleGroups -SourceText $SourceText
@@ -59,14 +62,19 @@ foreach ($entry in $data.RoleMappings.GetEnumerator()) {
     $roles.Add($name, $groups)
 }
 
-# One pass over all memberships. Each employee ID points to a set of distinct groups.
+# Record every grant before classifying it. The catalogue never filters directory evidence.
 $memberships = [Dictionary[string, HashSet[string]]]::new($comparer)
+$unknown = [Dictionary[string, List[string]]]::new($comparer)
 foreach ($membership in $data.Memberships) {
     $id = $membership.EmployeeId.Trim()
+    $name = $membership.GroupName.Trim()
     if (-not $memberships.ContainsKey($id)) {
         $memberships.Add($id, [HashSet[string]]::new($comparer))
     }
-    [void]$memberships[$id].Add($membership.GroupName.Trim())
+    if ($memberships[$id].Add($name) -and !$data.GroupIndex.ContainsKey($name)) {
+        if (!$unknown.ContainsKey($id)) { $unknown.Add($id, [List[string]]::new()) }
+        $unknown[$id].Add($name)
+    }
 }
 
 foreach ($employee in $data.Employees) {
@@ -86,6 +94,7 @@ foreach ($employee in $data.Employees) {
         EmploymentStatus = $status
         ExpectedGroups   = $null
         ActualGroups     = [string[]]$actual
+        UnknownObservedGroups = $unknown.ContainsKey($id) ? $unknown[$id].ToArray() : [string[]]@()
         MissingGroups    = $null
         ExcessGroups     = $null
         MatchedGroups    = $null
@@ -132,6 +141,7 @@ if ($null -ne $DirectoryOnly) {
             [pscustomobject]@{
                 EmployeeId   = $entry.Key
                 ActualGroups = [string[]]$entry.Value
+                UnknownObservedGroups = $unknown.ContainsKey($entry.Key) ? $unknown[$entry.Key].ToArray() : [string[]]@()
             }
         }
     )

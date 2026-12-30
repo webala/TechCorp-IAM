@@ -19,7 +19,7 @@ Describe 'Report validation order' -Tag SecurityRegression,Integration {
         }
     }
 
-    It 'imports once before reconciliation, calls both detectors and leaves the baseline unchanged' {
+    It 'POL-T01 imports once before reconciliation, calls both detectors and leaves the baseline unchanged' {
         $baseline = Get-FixtureDataPath $f report-baseline.json
         $before = (Get-FileHash -LiteralPath $baseline).Hash
         $report = & $run
@@ -30,13 +30,30 @@ Describe 'Report validation order' -Tag SecurityRegression,Integration {
         )
     }
 
+    It '<TestId> rejects a <Case> catalogue before parsing and preserves the baseline' -ForEach @(
+        @{TestId='RPT-044'; Case='changed'}
+        @{TestId='RPT-048'; Case='missing'}
+    ) {
+        $baseline = Get-FixtureDataPath $f report-baseline.json
+        $before = (Get-FileHash -LiteralPath $baseline).Hash
+        $catalogue = Get-FixtureDataPath $f group-catalog.json
+        if ($Case -eq 'missing') {
+            Remove-Item -LiteralPath $catalogue -ErrorAction Stop
+        }
+        else {
+            # The catalogue remains valid. Only its fingerprint should prevent assessment.
+            Add-Content -LiteralPath $catalogue -Value ' '
+        }
+        Assert-ReportRejected $f -Copied -Stage 'source validation*'
+        (Test-Path -LiteralPath $trace) | Should-BeFalse
+        (Get-FileHash -LiteralPath $baseline).Hash | Should-Be $before
+    }
+
     It 'rejects <Case> before reading catalogue records' -ForEach @(
-        @{Case='a changed catalogue'}
         @{Case='a missing catalogue pin'}
         @{Case='a wrong row count'}
     ) {
         switch ($Case) {
-            'a changed catalogue' { Add-Content -LiteralPath "$($f.Data)/group-catalog.json" -Value ' ' }
             'a missing catalogue pin' {
                 $baseline = Get-Content -LiteralPath "$($f.Data)/report-baseline.json" -Raw | ConvertFrom-Json -AsHashtable
                 $baseline.PolicySha256.Remove('group-catalog.json')
@@ -48,10 +65,28 @@ Describe 'Report validation order' -Tag SecurityRegression,Integration {
         (Test-Path -LiteralPath $trace) | Should-BeFalse
     }
 
+    It '<TestId> rejects a misspelled group in <Policy> before it can hide <FindingId>' -ForEach @(
+        @{TestId='RPT-041'; Policy='sod-rules.json'; FindingId='EMP006-SOD_VIOLATION-SOD-002'}
+        @{TestId='RPT-042'; Policy='privileged-groups.json'; FindingId='EMP006-EXCESS_ACCESS'}
+    ) {
+        # EMP006 holds both finance and admin access. Establish the risk before changing one policy.
+        $control = Invoke-TestReport $f
+        $finding = @($control.Findings | Where-Object FindingId -eq $FindingId)
+        $finding.Count | Should-Be 1
+        $finding[0].Severity | Should-Be 'Critical'
+        $policyText = (Get-TestSourceText $f)[$Policy]
+        $typo = $policyText.Replace('SG-IT-Admins','SG-IT-Admis')
+        $typo | Should-NotBe $policyText
+        Write-FixtureData $f $Policy $typo
+        Set-TestReportBaseline $f 8 9
+        Assert-ReportRejected $f -Copied -Stage 'source validation*'
+        @(Get-Content -LiteralPath $trace) | Should-BeCollection @('Import-GroupCatalog.ps1')
+    }
+
     It 'stops before comparison or detectors for <Case> even with matching fingerprints' -ForEach @(
-        @{Case='ambiguous catalogue'}
+        @{Case='RPT-045 ambiguous catalogue'}
         @{Case='invalid mapping'}
-        @{Case='unused mapping to an unknown group'}
+        @{Case='POL-T09 unused mapping to an unknown group'}
         @{Case='empty privilege list'}
         @{Case='retired privileged group'}
         @{Case='empty SoD policy'}
@@ -59,16 +94,20 @@ Describe 'Report validation order' -Tag SecurityRegression,Integration {
         @{Case='unknown severity'}
         @{Case='blank description'}
         @{Case='reversed duplicate pair'}
-        @{Case='unknown reference in the last rule'}
+        @{Case='POL-T10 unmatched rule with an unknown group'}
     ) {
         $a = New-TestConflictRule R1 @('SG-Procurement-Officers','SG-Finance-Officers')
         $b = New-TestConflictRule R2 @('Read','Write')
         switch ($Case) {
-            'ambiguous catalogue' {
+            'RPT-045 ambiguous catalogue' {
                 Write-FixtureData $f group-catalog.json ((New-TestGroupCatalogJson).Replace('SG-Legacy-Finance',' READ '))
             }
             'invalid mapping' { Write-FixtureData $f role-mappings.json '{"Reader":"Read"}' }
-            'unused mapping to an unknown group' { Set-TestRoleMappings $f @{Unused=@('UnknownGroup')} }
+            'POL-T09 unused mapping to an unknown group' {
+                $roles = (Get-TestSourceText $f)['role-mappings.json'] | ConvertFrom-Json -AsHashtable
+                $roles['Unused'] = @('UnknownGroup')
+                Set-TestRoleMappings $f $roles
+            }
             'empty privilege list' { Write-FixtureData $f privileged-groups.json '[]' }
             'retired privileged group' { Set-TestPrivilegedGroups $f @('SG-Legacy-Finance') }
             'empty SoD policy' { Write-FixtureData $f sod-rules.json '[]' }
@@ -76,7 +115,7 @@ Describe 'Report validation order' -Tag SecurityRegression,Integration {
             'unknown severity' { $b.Severity = 'Urgent' }
             'blank description' { $b.Description = ' ' }
             'reversed duplicate pair' { $b.ConflictingGroups = @($a.ConflictingGroups[1],$a.ConflictingGroups[0]) }
-            'unknown reference in the last rule' { $b.ConflictingGroups = @('Read','UnknownGroup') }
+            'POL-T10 unmatched rule with an unknown group' { $b.ConflictingGroups = @('Read','UnknownGroup') }
         }
         if ($Case -ne 'empty SoD policy') { Set-TestConflictRules $f @($a,$b) }
         Set-TestReportBaseline $f 8 9

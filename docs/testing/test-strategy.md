@@ -62,6 +62,7 @@ The [fixture helpers](../../tests/helpers/IdentityTestFixtures.ps1) separate tes
 | Helper | Responsibility |
 | --- | --- |
 | `New-IdentityTestFixture` | Create a fresh project inside the test drive. |
+| [New-TestGroupCatalogJson](../../tests/helpers/TestGroupCatalog.ps1) | Define active and retired groups independently of the policies and observed memberships. |
 | `Set-TestEmployees` | Supply synthetic HR records, roles and employment statuses. |
 | `Set-TestMemberships` | Supply observed directory group assignments. |
 | `Set-TestRoleMappings` | Define the expected groups for each business role. |
@@ -108,6 +109,33 @@ The expanded tests include an in-place change to an exception's group array. If 
 RPT-030 writes duplicate role properties as raw JSON so the test harness preserves both definitions. The fixture then records a matching policy fingerprint. This ensures the [role parser](../architecture/identity-reconciliation.md#why-role-names-must-be-unique) has to detect the duplicate. A baseline mismatch would stop the run too early to exercise that check.
 
 For each correction, first confirm that the failing case reached the intended fault. A setup exception is a different failure. Retain the same assertion, apply the correction, rerun the regression filter and then run the full suite. Record the before-and-after results without including sensitive reports in logs.
+
+### Catalogue and policy coverage
+
+The 39 identifiers below appear in Pester result names. A parameterised test can produce multiple results for one ID. The `CAT-T` IDs identify test scenarios, while codes such as `CAT-009` identify [catalogue validation requirements](../architecture/group-catalog.md). **RPT-040 remains reserved for detector isolation.**
+
+| Test IDs | Checks in ID order | Suite |
+| --- | --- | --- |
+| CAT-T01–05 | Accept valid data. Reject an empty array, malformed JSON, a missing field and a blank group ID. | [Catalogue](../../tests/pester/integration/Import-GroupCatalog.Tests.ps1) |
+| CAT-T06–09 | Reject duplicate IDs, duplicate display names and names differing only in case or outer whitespace. | Catalogue |
+| CAT-T10–13 | Reject unsupported status, an extra property, a repeated JSON key and a non-string value. | Catalogue |
+| CAT-T14–15 | Retain retired groups in both indexes and reject reuse of a retired name. | Catalogue |
+| POL-T01 | Accept valid policies and complete the report. | [Report order](../../tests/pester/regression/ReportPolicyOrder.Tests.ps1) |
+| POL-T02–04, POL-T05–07 | Reject unknown names, then retired names. Each trio covers role mappings, privileged groups and SoD rules in that order. | [References](../../tests/pester/integration/PolicyGroupReferences.Tests.ps1) |
+| POL-T08 | Accept an active group with no members and detect the first conflicting grant. | References |
+| POL-T09–10 | Reject invalid references in an unused role and an unmatched SoD rule. | Report order |
+| POL-T11 | Reject unsupported SoD properties. | [SoD fields](../../tests/pester/regression/SoDProperties.Tests.ps1) |
+| POL-T12 | Resolve valid names across case and whitespace variations. | References |
+| POL-T13–14 | Preserve and flag unknown and retired observed grants respectively. | [Observed groups](../../tests/pester/regression/UnknownObservedGroups.Tests.ps1) |
+| RPT-041–042 | Confirm a Critical conflict and Critical excess grant for synthetic employee `EMP006`. Reject misspellings that could suppress the conflict or lower severity. | Report order |
+| RPT-043 | Reject `Enabled: false` even with a matching fingerprint. | SoD fields |
+| RPT-044–045 | Reject an unapproved catalogue change before parsing. Reject duplicate names even when the catalogue hash matches. | Report order |
+| RPT-046–047 | Reject an invalid reference with a matching fingerprint and a catalogue change during assessment. | References |
+| RPT-048 | Stop before parsing if the catalogue is missing. | Report order |
+| RPT-049 | A blank group in any policy must leave no report object or files in JSON, CSV or combined export mode. | References |
+| RPT-050 | A single unknown grant alongside approved access must produce one High excess finding and zero compliant employees in the one-person fixture. | Observed groups |
+
+For the [report integrity and correctness checks](../architecture/security-reporting.md#policy-integrity-and-correctness), only the disposable fixture baseline changes. The rejection helper checks the expected failure stage, an empty output pipeline and an empty reports directory including hidden files.
 
 ### Policy group references
 

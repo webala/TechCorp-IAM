@@ -23,9 +23,9 @@ Describe 'Policy group references' -Tag Integration,SecurityRegression {
     BeforeEach { $f = New-IdentityTestFixture -CopyScripts }
 
     Context '<Policy>' -ForEach @(
-        @{Policy='role-mappings.json'; Script='Compare-IdentityAccess.ps1'}
-        @{Policy='privileged-groups.json'; Script='Find-IdentityExceptions.ps1'}
-        @{Policy='sod-rules.json'; Script='Find-AccessConflicts.ps1'}
+        @{Policy='role-mappings.json'; Script='Compare-IdentityAccess.ps1'; UnknownId='POL-T02'; RetiredId='POL-T05'}
+        @{Policy='privileged-groups.json'; Script='Find-IdentityExceptions.ps1'; UnknownId='POL-T03'; RetiredId='POL-T06'}
+        @{Policy='sod-rules.json'; Script='Find-AccessConflicts.ps1'; UnknownId='POL-T04'; RetiredId='POL-T07'}
     ) {
         It 'rejects a late <Kind> reference before standalone output' -ForEach @(
             @{Kind='unknown'; Name='PrivateMarker'}
@@ -49,12 +49,21 @@ Describe 'Policy group references' -Tag Integration,SecurityRegression {
             { & "$($f.Scripts)/$Script" } | Should-Throw 'CAT-009*'
         }
 
-        It 'refuses report publication with a matching policy fingerprint for <_>' -ForEach @(
-            'UnknownGroup','SG-Legacy-Finance'
+        It '<TestId> RPT-046 rejects <Name> in <Policy> with a matching fingerprint' -ForEach @(
+            @{TestId=$UnknownId; Name='UnknownGroup'}
+            @{TestId=$RetiredId; Name='SG-Legacy-Finance'}
         ) {
-            Set-TestPolicyReference $f $Policy $_
+            Set-TestPolicyReference $f $Policy $Name
             Set-TestReportBaseline $f 8 9
             Assert-ReportRejected $f -Stage 'source validation*'
+        }
+
+        It 'RPT-049 rejects a blank group in <Policy> without partial output (format <Format>)' -ForEach @(
+            @{Format='Json'}, @{Format='Csv'}, @{Format='Both'}
+        ) {
+            Set-TestPolicyReference $f $Policy ' '
+            Set-TestReportBaseline $f 8 9
+            Assert-ReportRejected $f -Stage 'source validation*' -Format $Format
         }
     }
 
@@ -80,7 +89,7 @@ Describe 'Policy group references' -Tag Integration,SecurityRegression {
         { & "$scripts/Import-IdentityData.ps1" -SourceText $source } | Should-Throw 'CAT-001*'
     }
 
-    It 'accepts padded active names across policies and keeps unrecognised directory evidence' {
+    It 'POL-T12 accepts padded active names across policies and keeps unrecognised directory evidence' {
         Set-TestRoleMappings $f @{FinanceOfficer=@(' rEAd ')}
         Set-TestPrivilegedGroups $f @(' aDMin ')
         Set-TestConflictRules $f @((New-TestConflictRule R1 @(' reAD ',' admin ')))
@@ -100,7 +109,7 @@ Describe 'Policy group references' -Tag Integration,SecurityRegression {
         Assert-ReportRejected $f -Stage 'source validation*'
     }
 
-    It 'accepts a group without members and detects the first grant' {
+    It 'POL-T08 accepts a group without members and detects the first grant' {
         $directors = 'SG-Finance-Directors'
         Set-TestPrivilegedGroups $f @($directors)
         Set-TestConflictRules $f @((New-TestConflictRule R1 @('SG-Finance-Officers',$directors)))
@@ -115,7 +124,7 @@ Describe 'Policy group references' -Tag Integration,SecurityRegression {
         ($report.Findings | Where-Object Finding -eq EXCESS_ACCESS).Severity | Should-Be Critical
     }
 
-    It 'loads the captured catalogue once and checks the source again before publishing' {
+    It 'RPT-047 loads the captured catalogue once and checks the source again before publishing' {
         $file = Join-Path $f.Scripts 'Import-GroupCatalog.ps1'
         Add-Content -LiteralPath $file -Value @'
 if ($PSCmdlet.ParameterSetName -ne 'Text') { throw 'Expected the captured catalogue.' }

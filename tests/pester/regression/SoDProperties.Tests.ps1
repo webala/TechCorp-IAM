@@ -17,7 +17,7 @@ Describe 'SoD rule property allowlist' -Tag Regression,SecurityRegression {
         (Invoke-TestReport $f).Summary.FindingsByCategory.SeparationOfDuties | Should-Be 2
     }
 
-    It 'rejects <Case> in the last rule before returning any findings' -Tag Negative -ForEach @(
+    It 'POL-T11 rejects <Case> in the last rule before returning any findings' -Tag Negative -ForEach @(
         @{Case='a disabled flag'; Extra='"Enabled":false'}
         @{Case='an escaped flag'; Extra='"En\u0061bled":true'}
         @{Case='a misspelling'; Extra='"Severty":"Low"'}
@@ -41,10 +41,11 @@ Describe 'SoD rule property allowlist' -Tag Regression,SecurityRegression {
         $received.Count | Should-Be 0
     }
 
-    It 'blocks publication despite a matching baseline for <_>' -Tag Negative -ForEach @(
-        '"Enabled":false', '"Severty":"Low"'
+    It 'blocks publication despite a matching baseline for <Case>' -Tag Negative -ForEach @(
+        @{Case='Enabled set to false (RPT-043)'; Extra='"Enabled":false'}
+        @{Case='a misspelled severity'; Extra='"Severty":"Low"'}
     ) {
-        $bad = $second.Replace('}', ',' + $_ + '}')
+        $bad = $second.Replace('}', ',' + $Extra + '}')
         Write-FixtureData $f sod-rules.json "[$first,$bad]"
         Set-TestReportBaseline $f 8 9
         Assert-ReportRejected $f -Stage 'source validation*'

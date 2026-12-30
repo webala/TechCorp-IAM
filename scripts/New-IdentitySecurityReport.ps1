@@ -64,6 +64,27 @@ function Read-ReportBaseline {
     finally { $doc.Dispose() }
 }
 
+function Assert-UnknownMemberships {
+    param($Observed, $Records, [switch]$DirectoryOnly)
+
+    foreach ($row in $Records) {
+        $expected = $null
+        if (!$Observed.Remove($row.EmployeeId, [ref]$expected)) {
+            if ($row.UnknownObservedGroups.Count) { throw 'Unexpected unknown membership.' }
+            continue
+        }
+        $unknown = Get-EvidenceGroupSet $row.UnknownObservedGroups
+        if (!$expected.SetEquals($unknown) -or !$expected.IsSubsetOf($row.ActualGroups)) {
+            throw 'Unknown membership evidence differs from the directory.'
+        }
+        if ($DirectoryOnly -or $null -eq $row.IsCompliant) { continue }
+        if ($row.IsCompliant -or !$expected.IsSubsetOf($row.ExcessGroups) -or
+            $expected.Overlaps($row.ExpectedGroups) -or $expected.Overlaps($row.MatchedGroups)) {
+            throw 'Unknown membership treated as approved access.'
+        }
+    }
+}
+
 function Read-ReportSnapshot {
     if ([File]::GetAttributes($dataPath) -band [FileAttributes]::ReparsePoint) { throw 'Linked data directory.' }
     $text = @{}
@@ -94,12 +115,23 @@ function Read-ReportSnapshot {
     $approvedRules = [Dictionary[string,object]]::new($comparer)
     foreach ($rule in $data.ConflictRules) { $approvedRules.Add($rule.RuleId, $rule) }
 
-    # Keep the privilege set, conflict rules, catalogue and hashes outside the comparison input.
+    # Preserve a separate reference before comparison can change or omit any evidence.
+    $unknown = [Dictionary[string,HashSet[string]]]::new($comparer)
+    foreach ($membership in $data.Memberships) {
+        $name = $membership.GroupName.Trim()
+        if ($data.GroupIndex.ContainsKey($name)) { continue }
+        $id = $membership.EmployeeId.Trim()
+        if (!$unknown.ContainsKey($id)) { $unknown.Add($id, [HashSet[string]]::new($comparer)) }
+        [void]$unknown[$id].Add($name)
+    }
+
+    # Share only the read-only catalogue index and the identity inputs needed for comparison.
     $comparison = [pscustomobject]@{
         PSTypeName = 'TechCorp.ReconciliationInput'
         Employees = $data.Employees
         Memberships = $data.Memberships
         RoleMappings = $data.RoleMappings
+        GroupIndex = $data.GroupIndex
     }
     $directoryOnly = $null
     $employees = @(& (Join-Path $PSScriptRoot 'Compare-IdentityAccess.ps1') `
@@ -107,6 +139,9 @@ function Read-ReportSnapshot {
     if ($employees.Count -ne $baseline.EmployeeCount -or $directoryOnly -isnot [array]) {
         throw 'Incomplete comparison.'
     }
+    Assert-UnknownMemberships -Observed $unknown -Records $employees
+    Assert-UnknownMemberships -Observed $unknown -Records $directoryOnly -DirectoryOnly
+    if ($unknown.Count) { throw 'An identity with unknown memberships was omitted.' }
     [pscustomobject]@{
         Employees = $employees
         GroupIndex = $data.GroupIndex
@@ -178,6 +213,12 @@ function New-ReportFinding {
         $id += '-' + [uri]::EscapeDataString($RuleId.Trim().ToUpperInvariant())
     }
     if (!$seen.Add($id)) { throw 'Duplicate security finding.' }
+    foreach ($group in $Groups) {
+        if (!$snapshot.GroupIndex.ContainsKey($group)) {
+            $Action += ' Ask the directory owner to verify grants absent from the group catalogue.'
+            break
+        }
+    }
     [pscustomobject]@{
         FindingId = $id
         EmployeeId = $EmployeeId
