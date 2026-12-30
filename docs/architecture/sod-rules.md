@@ -45,7 +45,7 @@ The UTF-8 file contains a non-empty JSON array of rule objects. This excerpt sho
 | `Severity` | One of `Critical`, `High`, `Medium`, `Low` or `Informational`. |
 | `Description` | Non-blank string explaining which duties must remain separate. |
 
-Property names are case-insensitive. Repeated properties fail validation, including `RuleId` and `ruleid` in the same object. Additional properties are ignored. For example, adding an `Enabled` field set to `false` would leave the rule active.
+Each rule must contain exactly the five properties listed above. `Get-ConflictRuleFields` in [GroupPolicy.ps1](../../scripts/GroupPolicy.ps1) compares decoded names using `OrdinalIgnoreCase` without trimming whitespace. `RuleId` and `ruleid` in one rule count as duplicates. An extra field such as `"Enabled": false` or a misspelled property invalidates the entire policy. There is no switch to disable an individual rule.
 
 ## Validation and failure behaviour
 
@@ -53,7 +53,9 @@ Property names are case-insensitive. Repeated properties fail validation, includ
 flowchart TD
     File["Read sod-rules.json"] --> Parse{"Readable, valid JSON and non-empty array?"}
     Parse -->|No| Fail["Stop before emitting findings"]
-    Parse -->|Yes| Fields{"Every rule has valid fields and two distinct groups?"}
+    Parse -->|Yes| Keys{"Exactly five allowed properties, each present once?"}
+    Keys -->|No| Fail
+    Keys -->|Yes| Fields{"Valid values and two distinct groups?"}
     Fields -->|No| Fail
     Fields -->|Yes| Active{"Both names resolve to active catalogue entries?"}
     Active -->|No| Fail
@@ -63,6 +65,8 @@ flowchart TD
 ```
 
 `Import-ConflictRules` in [Find-AccessConflicts.ps1](../../scripts/Find-AccessConflicts.ps1) validates the complete policy before evaluating observed memberships for conflicts. A missing file, invalid JSON, a trailing comma or a single invalid rule stops the run. Treat an error as a failed assessment, even if the report contains zero rows.
+
+[Security reporting](security-reporting.md) applies the same allowlist when indexing the captured rules. The [regression tests](../../tests/pester/regression/SoDProperties.Tests.ps1) check that even a matching baseline cannot authorise an unsupported property. Ask the policy owner to confirm the intended control before correcting the rule and reviewing the baseline.
 
 The validator trims surrounding whitespace from IDs, group names and severity values and compares them using `OrdinalIgnoreCase`. It uses a set to detect duplicate IDs and orders the two group names for the pair lookup. A second rule listing `SG-Finance-Officers` followed by `SG-Procurement-Officers` would duplicate `SOD-001`, even with a different ID or severity. Findings preserve the configured group order.
 

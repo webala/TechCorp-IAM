@@ -181,9 +181,9 @@ The first ten entries retain the supplied IDs. RISK-011 through RISK-016 are add
 | Likelihood | 3 · Possible |
 | Impact | 3 · Moderate |
 | Inherent risk | 3 × 3 = 9 Moderate |
-| Existing controls | Required fields, duplicate properties, severity and pair shape are checked. Additional SoD properties are ignored. |
+| Existing controls | The detector and report enforce the [five-property SoD allowlist](../architecture/sod-rules.md#validation-and-failure-behaviour). Unknown or repeated properties stop processing before findings or publication. |
 | Current residual risk | 3 × 3 = 9 Moderate |
-| Proposed treatment | Mitigate · Reject unknown SoD properties. |
+| Proposed treatment | Mitigate · Review the [allowlist tests](../../tests/pester/regression/SoDProperties.Tests.ps1) with the policy owner before changing the schema. |
 | Target residual risk | 1 × 3 = 3 Low |
 | Risk owner | IAM policy maintainer |
 | Verification | Reject unsupported fields with a matching baseline and accept the documented schema. |

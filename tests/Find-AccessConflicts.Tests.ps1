@@ -52,6 +52,7 @@ E7,Seven,Lab,All,Active
         InvalidEntry = "[$first,null]"
         DuplicateId = "[$first,$($second.Replace('R2',' r1 '))]"
         DuplicateProperty = '[' + $first.Replace('"R1"', '"R1","RuleId":"R3"') + ']'
+        UnsupportedProperty = '[' + $first.Replace('{', '{"Enabled":false,') + ']'
         BlankName = '[' + $first.Replace('Purchases',' ') + ']'
         UnknownSeverity = "[$first,$($second.Replace('Critical','Urgent'))]"
         ScalarGroups = '[' + $first.Replace('["Buy","Pay"]','"Buy"') + ']'

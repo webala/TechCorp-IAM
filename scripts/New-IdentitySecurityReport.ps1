@@ -194,14 +194,15 @@ function Get-EvidenceGroupSet {
 
 function Read-ConflictPolicyIndex {
     param([string]$Json, $GroupIndex)
-    # The detector validates the schema. Independently look up the approved pair
+    # Share the field allowlist with the detector. Independently look up the approved pair
     # and severity from the captured policy, without rescanning any memberships.
     $index = [Dictionary[string,object]]::new($comparer)
     $document = [JsonDocument]::Parse($Json, [JsonDocumentOptions]::new())
     try {
+        $number = 0
         foreach ($rule in $document.RootElement.EnumerateArray()) {
-            $fields = [Dictionary[string,JsonElement]]::new($comparer)
-            foreach ($field in $rule.EnumerateObject()) { $fields.Add($field.Name, $field.Value) }
+            $number++
+            $fields = Get-ConflictRuleFields $rule $number
             $id = $fields['RuleId'].GetString().Trim()
             $pair = [string[]]@(
                 foreach ($group in $fields['ConflictingGroups'].EnumerateArray()) {

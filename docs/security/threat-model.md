@@ -198,11 +198,11 @@ Each scenario has one primary category. **Open** means a gap remains. **Mitigate
 | Affected component | SoD rule parser |
 | Affected asset | A2 · Policy meaning |
 | Trust boundary | TB2 |
-| Threat scenario | A reviewer approves a rule containing an unsupported field such as `Enabled`. The engine ignores it and continues applying the rule. |
+| Threat scenario | A reviewer expects an unsupported field such as `Enabled` to disable a rule. Silently ignoring that field would leave the rule active. |
 | Preconditions | The required fields remain valid and the baseline matches the edited file. |
 | Business impact | Analysts act on policy semantics that differ from the approved intent. |
-| Existing controls | Required fields, duplicate properties, severity and pair shape are checked. Additional SoD properties are ignored. |
-| Proposed mitigation | Allow only the five documented rule properties. Require a reviewed schema change to add another. |
+| Existing controls | The detector and report enforce the [five-property SoD allowlist](../architecture/sod-rules.md#validation-and-failure-behaviour). Unknown or repeated properties stop processing before findings or publication. |
+| Proposed mitigation | Require a reviewed schema change and regression tests before supporting any additional property. |
 | Verification | With a matching test baseline, reject `Enabled` and misspelled extra fields before findings. Accept the five-field control. |
 | Status | Open |
 

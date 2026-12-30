@@ -1,6 +1,35 @@
 #Requires -Version 7.4
 using namespace System.Collections.Generic
 using namespace System.Collections.ObjectModel
+using namespace System.Text.Json
+
+# Both SoD readers accept exactly these fields. Never trim or ignore extra keys.
+$allowedConflictProperties = [HashSet[string]]::new(
+    [string[]]@('RuleId','Name','Description','Severity','ConflictingGroups'),
+    [StringComparer]::OrdinalIgnoreCase
+)
+
+function Get-ConflictRuleFields {
+    param([JsonElement]$Rule, [int]$Number)
+
+    if ($Rule.ValueKind -ne [JsonValueKind]::Object) {
+        throw "Rule $Number must be a JSON object."
+    }
+    $fields = [Dictionary[string,JsonElement]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($property in $Rule.EnumerateObject()) {
+        $key = $property.Name
+        if (!$allowedConflictProperties.Contains($key)) {
+            throw "Rule $Number contains an unsupported property."
+        }
+        if (!$fields.TryAdd($key, $property.Value)) {
+            throw "Rule $Number contains a duplicate property."
+        }
+    }
+    foreach ($key in $allowedConflictProperties) {
+        if (!$fields.ContainsKey($key)) { throw "Rule $Number is missing $key." }
+    }
+    return $fields
+}
 
 function Get-PolicyGroupIndex {
     param([hashtable]$SourceText)

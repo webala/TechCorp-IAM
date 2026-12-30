@@ -51,17 +51,9 @@ function Import-ConflictRules {
         $number = 0
         foreach ($rule in $root.EnumerateArray()) {
             $number++
-            if ($rule.ValueKind -ne [JsonValueKind]::Object) {
-                throw "Rule $number must be a JSON object."
-            }
-            $fields = [Dictionary[string, JsonElement]]::new($comparer)
-            foreach ($property in $rule.EnumerateObject()) {
-                if (-not $fields.TryAdd($property.Name, $property.Value)) {
-                    throw "Rule $number contains a duplicate property."
-                }
-            }
+            $fields = Get-ConflictRuleFields $rule $number
             foreach ($field in 'RuleId','Name','Description','Severity') {
-                if (-not $fields.ContainsKey($field) -or $fields[$field].ValueKind -ne [JsonValueKind]::String -or
+                if ($fields[$field].ValueKind -ne [JsonValueKind]::String -or
                     [string]::IsNullOrWhiteSpace($fields[$field].GetString())) {
                     throw "Rule $number requires a non-empty string for $field."
                 }
