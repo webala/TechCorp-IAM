@@ -17,12 +17,13 @@ $members = Join-Path $data 'memberships.csv'
 $roles = Join-Path $data 'role-mappings.json'
 $catalog = Join-Path $data 'group-catalog.json'
 $sod = Join-Path $data 'sod-rules.json'
+$requirements = Join-Path $data 'sod-requirements.json'
 $privileged = Join-Path $data 'privileged-groups.json'
 $baseline = Join-Path $data 'report-baseline.json'
 
 function Set-TestBaseline([int]$Employees, [int]$Memberships) {
     $hashes = @{}
-    foreach ($path in $roles,$privileged,$sod,$catalog) {
+    foreach ($path in $roles,$privileged,$sod,$catalog,$requirements) {
         $hashes[(Split-Path -Leaf $path)] = (Get-FileHash -LiteralPath $path).Hash
     }
     @{EmployeeCount=$Employees; MembershipCount=$Memberships; PolicySha256=$hashes} |
@@ -43,7 +44,10 @@ try {
     $null = New-Item -ItemType Directory -Path $data,$scripts,$reports
     . "$PSScriptRoot/helpers/TestGroupCatalog.ps1"
     Set-Content -LiteralPath $catalog -Value (New-TestGroupCatalogJson)
-    foreach ($name in 'Import-GroupCatalog','GroupPolicy','Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions','Find-AccessConflicts','New-IdentitySecurityReport','Export-IdentityReport') {
+    Set-Content -LiteralPath $requirements -Value (New-TestSoDRequirementsJson -Scope 8,9,10,11,12,16 -Prohibited @{
+        '11,12'='Critical'; '8,11'='Low'; '8,16'='High'
+    })
+    foreach ($name in 'SoDRequirements','Test-SoDPolicyCompleteness','Import-GroupCatalog','GroupPolicy','Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions','Find-AccessConflicts','New-IdentitySecurityReport','Export-IdentityReport') {
         $src = Join-Path $project "scripts/$name.ps1"
         if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $scripts }
     }

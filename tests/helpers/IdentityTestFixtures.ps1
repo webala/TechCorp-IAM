@@ -9,7 +9,7 @@ function Get-FixtureDataPath {
         $Fixture.Root -cne (Join-Path $driveRoot $leaf) -or
         $Fixture.Data -cne (Join-Path $Fixture.Root 'data') -or
         $Name -cnotin @('employees.csv','memberships.csv','role-mappings.json','sod-rules.json',
-                        'privileged-groups.json','report-baseline.json','group-catalog.json')) {
+                        'privileged-groups.json','report-baseline.json','group-catalog.json','sod-requirements.json')) {
         throw 'Invalid test fixture path.'
     }
     foreach ($directory in $Fixture.Root,$Fixture.Data) {
@@ -79,7 +79,7 @@ function Set-TestReportBaseline {
     # Counts are explicit so an import defect cannot silently bless its own output.
     param($Fixture, [int]$EmployeeCount, [int]$MembershipCount)
     $hashes = @{}
-    foreach ($file in 'role-mappings.json','privileged-groups.json','sod-rules.json','group-catalog.json') {
+    foreach ($file in 'role-mappings.json','privileged-groups.json','sod-rules.json','group-catalog.json','sod-requirements.json') {
         $hashes[$file] = (Get-FileHash -LiteralPath (Get-FixtureDataPath $Fixture $file) -Algorithm SHA256).Hash
     }
     $expected = @{ EmployeeCount=$EmployeeCount; MembershipCount=$MembershipCount; PolicySha256=$hashes }
@@ -95,7 +95,7 @@ function New-IdentityTestFixture {
     }
     $null = New-Item -ItemType Directory -Path $root,$fixture.Data,$fixture.Reports,$fixture.Scripts -ErrorAction Stop
     if ($CopyScripts) {
-        foreach ($name in 'GroupPolicy','Import-GroupCatalog','Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions',
+        foreach ($name in 'GroupPolicy','SoDRequirements','Test-SoDPolicyCompleteness','Import-GroupCatalog','Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions',
                  'Find-AccessConflicts','New-IdentitySecurityReport','Export-IdentityReport') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../../scripts/$name.ps1") -Destination $fixture.Scripts -ErrorAction Stop
         }
@@ -132,7 +132,12 @@ function New-IdentityTestFixture {
         New-TestConflictRule SOD-003 @($audit,$admin) Critical
         New-TestConflictRule SOD-004 @($procurement,$manager) Critical
         New-TestConflictRule SOD-005 @($audit,$finance)
+        New-TestConflictRule SOD-006 @($manager,$admin) Critical
+        New-TestConflictRule SOD-007 @($manager,$audit) Critical
+        New-TestConflictRule SOD-008 @($procurement,$audit)
+        New-TestConflictRule SOD-009 @($procurement,$admin) Critical
     )
+    Write-FixtureData $fixture sod-requirements.json (New-TestSoDRequirementsJson)
     Set-TestReportBaseline $fixture 8 9
     $fixture
 }
@@ -140,7 +145,7 @@ function New-IdentityTestFixture {
 function Get-TestSourceText {
     param($Fixture)
     $source = @{}
-    foreach ($file in 'employees.csv','memberships.csv','role-mappings.json','privileged-groups.json','sod-rules.json','group-catalog.json') {
+    foreach ($file in 'employees.csv','memberships.csv','role-mappings.json','privileged-groups.json','sod-rules.json','group-catalog.json','sod-requirements.json') {
         $source[$file] = [IO.File]::ReadAllText((Get-FixtureDataPath $Fixture $file))
     }
     $source

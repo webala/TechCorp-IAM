@@ -45,7 +45,7 @@ function Get-ConflictRuleFields {
 }
 
 function Get-PolicyGroupIndex {
-    param([hashtable]$SourceText)
+    param([hashtable]$SourceText, [ref]$Catalogue)
 
     $import = Join-Path $PSScriptRoot 'Import-GroupCatalog.ps1'
     if ($null -eq $SourceText) {
@@ -58,6 +58,7 @@ function Get-PolicyGroupIndex {
         $catalog = & $import -Json $SourceText['group-catalog.json']
     }
 
+    if ($null -ne $Catalogue) { $Catalogue.Value = $catalog }
     # Share only immutable names and states. Keep records and owners out of detector inputs.
     $states = [Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($group in $catalog.Groups) { $states.Add($group.DisplayName, $group.Status) }

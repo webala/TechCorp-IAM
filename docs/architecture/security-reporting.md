@@ -20,7 +20,7 @@ $report.IdentityRisk | Where-Object EmployeeId -eq 'EMP006'
 
 ```mermaid
 flowchart TD
-    S["Capture all seven files and hash their bytes"] --> V{"Baseline valid and four policy hashes approved?"}
+    S["Capture all eight files and hash their bytes"] --> V{"Baseline valid and five policy hashes approved?"}
     V -->|No| Stop["Stop without publishing a report"]
     V -->|Yes| T{"Identity inputs valid and row totals match?"}
     T -->|No| Stop
@@ -30,7 +30,9 @@ flowchart TD
     P -->|No| Stop
     P -->|Yes| A{"Every policy reference resolves to one active group?"}
     A -->|No| Stop
-    A -->|Yes| R["Reconcile once and retain directory-only identities"]
+    A -->|Yes| B{"Valid requirements, complete rules and consistent validator evidence?"}
+    B -->|No| Stop
+    B -->|Yes| R["Reconcile once and retain directory-only identities"]
     R --> Evidence{"Unknown grants retained under the right IDs and excluded from approved access?"}
     Evidence -->|No| Stop
     Evidence -->|Yes| Ref[("Report-owned reconciliation results, policies and hashes")]
@@ -48,16 +50,20 @@ flowchart TD
     F -->|No| Stop
     F -->|Yes| H["Summarise findings, compliance and highest risk"]
     Ref -->|Original compliance decisions| H
-    H --> U{"All seven source hashes unchanged?"}
+    H --> U{"All eight source hashes unchanged?"}
     U -->|No| Stop
     U -->|Yes| O["Optionally export files and return report"]
 ```
 
 ### Policy integrity and correctness
 
-**Integrity.** The report captures seven files for processing. It compares four SHA-256 fingerprints against `PolicySha256` and checks the two CSV row counts against the baseline. Before publication it rechecks all seven files against their captured hashes, including `employees.csv`, `memberships.csv` and `report-baseline.json`. An assessment never updates the baseline.
+**Integrity.** The report captures eight files for processing. It compares five SHA-256 fingerprints against `PolicySha256` and checks the two CSV row counts against the baseline. Before publication it rechecks all eight files against their captured hashes, including `employees.csv`, `memberships.csv` and `report-baseline.json`. An assessment never updates the baseline.
 
 **Correctness.** After the integrity checks, the importer parses the captured catalogue once. The [shared policy validators](../../scripts/GroupPolicy.ps1) check the structure of all three policies, then resolve every group name against the read-only catalogue index. Standalone runs and reports both reject malformed UTF-8 in policy files. Substituting a replacement character could accidentally match a different group. An approved SoD rule can still contain an unsupported `Enabled` field or name a retired group. Either error stops the assessment before reconciliation or detector calls. The [policy order tests](../../tests/pester/regression/ReportPolicyOrder.Tests.ps1) exercise this boundary with synthetic inputs.
+
+**Completeness.** The report validates the captured [business decisions](sod-coverage-matrix.md) against the same catalogue and role mappings. It calls the [completeness validator](../../scripts/Test-SoDPolicyCompleteness.ps1) once with a separate projection of scoped IDs, decisions and rule evidence. No HR records, memberships, raw catalogue or hashes are passed. Before the call, the report independently checks that each prohibition matches a rule and its severity. Unique decisions must cover all pairs and the rule count must equal the number of prohibitions. A missing, pending, contradictory or out-of-scope pair blocks reconciliation.
+
+Exactly one result must contain a true Boolean verdict, consistent integer counts, zero findings and an empty findings array. Extra fields, missing results or contradictory evidence stop the report. `Metadata.SoDCompleteness` records the verified counts and verdict. The three identity controls in `ControlsExecuted` run only after this prerequisite passes.
 
 The [reconciliation engine](identity-reconciliation.md) receives validated employee records, memberships, role mappings and the read-only group index. It builds the membership index once. The reporting engine keeps the result as its reference for access drift, validation, compliance totals and report generation. It supplies each detector with a projection, a new set of records containing only the fields that detector uses.
 
@@ -104,7 +110,7 @@ If this check fails, preserve the source snapshots and policy revision for autho
 
 ### Baseline and ownership
 
-The [report baseline](../../data/report-baseline.json) records `EmployeeCount` and `MembershipCount` as source row counts before group deduplication. The lab expects eight HR records and nine membership rows. Its `PolicySha256` entries cover the exact bytes of the [group catalogue](../../data/group-catalog.json), [role mappings](../../data/role-mappings.json), [privileged groups](../../data/privileged-groups.json) and [SoD rules](../../data/sod-rules.json).
+The [report baseline](../../data/report-baseline.json) records `EmployeeCount` and `MembershipCount` as source row counts before group deduplication. The lab expects eight HR records and nine membership rows. Its `PolicySha256` entries cover the exact bytes of the [group catalogue](../../data/group-catalog.json), [role mappings](../../data/role-mappings.json), [privileged groups](../../data/privileged-groups.json), [SoD rules](../../data/sod-rules.json) and [SoD requirements](../../data/sod-requirements.json).
 
 To review a baseline change, follow these steps.
 
@@ -112,7 +118,7 @@ To review a baseline change, follow these steps.
 2. Have the business and security owners review changes to approved groups, privileged classifications and conflicting pairs. Compare the proposed files with the approved revisions. A formatting or line-ending change also changes the file hash.
 3. Calculate SHA-256 hashes of the approved files and submit the new counts and fingerprints through a reviewed pull request. Rerun the report after approval. Never regenerate the baseline automatically from a rejected export.
 
-The baseline reader requires exactly these two counts and the four named policy fingerprints under `PolicySha256`. It rejects repeated or unexpected fields. The following read-only check displays candidate fingerprints for comparison with the approved revision.
+The baseline reader requires exactly these two counts and the five named policy fingerprints under `PolicySha256`. It rejects repeated or unexpected fields. The following read-only check displays candidate fingerprints for comparison with the approved revision.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath @(
@@ -120,6 +126,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath @(
     './data/role-mappings.json'
     './data/privileged-groups.json'
     './data/sod-rules.json'
+    './data/sod-requirements.json'
 ) | Select-Object Path, Hash
 ```
 
@@ -196,7 +203,7 @@ $report = ./scripts/New-IdentitySecurityReport.ps1 -ExportFormat Csv
 $report = ./scripts/New-IdentitySecurityReport.ps1 -ExportFormat Both
 ```
 
-The run directory is `reports/<RunId>/`. Each `Metadata` object records a unique `RunId`, UTC timestamp `GeneratedAtUtc`, `SchemaVersion` of `1.0.0` and `ExecutionStatus` of `Success`. The assessment time in `DurationMs` excludes file export. `ControlsExecuted` lists successful controls. `DataSources` and `SourceSha256` record the names and fingerprints of all seven inputs, including the baseline. A terminating error returns no successful report.
+The run directory is `reports/<RunId>/`. Each `Metadata` object records a unique `RunId`, UTC timestamp `GeneratedAtUtc`, `SchemaVersion` of `1.0.0` and `ExecutionStatus` of `Success`. The assessment time in `DurationMs` excludes file export. `ControlsExecuted` lists successful controls. `DataSources` and `SourceSha256` record the names and fingerprints of all eight inputs, including the baseline. A terminating error returns no successful report.
 
 The [export helper](../../scripts/Export-IdentityReport.ps1) writes new files into a private staging directory, then renames the directory after all requested files and checksums are complete. Existing runs stay intact. On macOS and Linux the helper restricts new run directories and files to the owner. On Windows it sets a current-user access control list on the run directory. Protect the parent directory against unauthorised writes and use an encrypted volume. The files themselves are plaintext.
 

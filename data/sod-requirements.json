@@ -1,0 +1,101 @@
+{
+  "SchemaVersion": "1.0",
+  "ScopeGroupIds": [
+    "GRP-001",
+    "GRP-002",
+    "GRP-003",
+    "GRP-004",
+    "GRP-005"
+  ],
+  "Decisions": [
+    {
+      "DecisionId": "DEC-001",
+      "GroupAId": "GRP-001",
+      "GroupBId": "GRP-002",
+      "Decision": "Prohibited",
+      "Severity": "High",
+      "BusinessRationale": "The order creator could approve the related payment.",
+      "DecisionOwner": "Finance"
+    },
+    {
+      "DecisionId": "DEC-002",
+      "GroupAId": "GRP-001",
+      "GroupBId": "GRP-003",
+      "Decision": "Prohibited",
+      "Severity": "Critical",
+      "BusinessRationale": "The order creator could release a high-value payment.",
+      "DecisionOwner": "Finance"
+    },
+    {
+      "DecisionId": "DEC-003",
+      "GroupAId": "GRP-001",
+      "GroupBId": "GRP-004",
+      "Decision": "Prohibited",
+      "Severity": "High",
+      "BusinessRationale": "A creator could review their own purchase evidence and omit exceptions.",
+      "DecisionOwner": "Internal Audit"
+    },
+    {
+      "DecisionId": "DEC-004",
+      "GroupAId": "GRP-001",
+      "GroupBId": "GRP-005",
+      "Decision": "Prohibited",
+      "Severity": "Critical",
+      "BusinessRationale": "An order creator could alter the system controls governing that order.",
+      "DecisionOwner": "IT Operations"
+    },
+    {
+      "DecisionId": "DEC-005",
+      "GroupAId": "GRP-002",
+      "GroupBId": "GRP-003",
+      "Decision": "Permitted",
+      "BusinessRationale": "Finance Managers need both approval tiers within their transaction limits.",
+      "DecisionOwner": "Finance"
+    },
+    {
+      "DecisionId": "DEC-006",
+      "GroupAId": "GRP-002",
+      "GroupBId": "GRP-004",
+      "Decision": "Prohibited",
+      "Severity": "High",
+      "BusinessRationale": "An approver could audit their own financial transactions.",
+      "DecisionOwner": "Internal Audit"
+    },
+    {
+      "DecisionId": "DEC-007",
+      "GroupAId": "GRP-002",
+      "GroupBId": "GRP-005",
+      "Decision": "Prohibited",
+      "Severity": "Critical",
+      "BusinessRationale": "An approver could influence the accounts or controls used for payment approval.",
+      "DecisionOwner": "IT Operations"
+    },
+    {
+      "DecisionId": "DEC-008",
+      "GroupAId": "GRP-003",
+      "GroupBId": "GRP-004",
+      "Decision": "Prohibited",
+      "Severity": "Critical",
+      "BusinessRationale": "A manager could suppress independent review of their own high-value approvals.",
+      "DecisionOwner": "Internal Audit"
+    },
+    {
+      "DecisionId": "DEC-009",
+      "GroupAId": "GRP-003",
+      "GroupBId": "GRP-005",
+      "Decision": "Prohibited",
+      "Severity": "Critical",
+      "BusinessRationale": "A high-value approver could also control the underlying environment and access assignments.",
+      "DecisionOwner": "IT Operations"
+    },
+    {
+      "DecisionId": "DEC-010",
+      "GroupAId": "GRP-004",
+      "GroupBId": "GRP-005",
+      "Decision": "Prohibited",
+      "Severity": "Critical",
+      "BusinessRationale": "An administrator could review their own changes and influence evidence collection.",
+      "DecisionOwner": "Internal Audit"
+    }
+  ]
+}

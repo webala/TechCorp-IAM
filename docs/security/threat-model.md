@@ -6,7 +6,7 @@ The main security decision is whether an analyst can rely on a successful report
 
 ## System and scope
 
-[New-IdentitySecurityReport.ps1](../../scripts/New-IdentitySecurityReport.ps1) captures seven local files, reconciles HR records with observed directory groups, checks identity exceptions and separation of duties (SoD), then returns a report. It can also publish files. The assessment reads identity data without changing entitlements. It has no live directory connection or payment approval function.
+[New-IdentitySecurityReport.ps1](../../scripts/New-IdentitySecurityReport.ps1) captures eight local files, reconciles HR records with observed directory groups, checks identity exceptions and separation of duties (SoD), then returns a report. It can also publish files. The assessment reads identity data without changing entitlements. It has no live directory connection or payment approval function.
 
 The model covers input selection, local parsing, policy interpretation, in-process data exchange, validation, aggregation, export and the handoff to a reviewer. Upstream export generation, the actual permissions behind groups, authentication infrastructure, transaction history, access changes and downstream ticket systems are outside the engine. Their interfaces still affect the reliability of its conclusions. Standalone detector calls lack the full report's publication checks.
 
@@ -46,12 +46,14 @@ C means confidentiality, I integrity and A availability. High means compromise c
 ```mermaid
 flowchart TD
     HR["HR and directory custodians"] -->|TB1| CSV[("employees.csv and memberships.csv")]
-    Owners["Policy owners and baseline reviewer"] -->|TB2| POL[("Catalogue, role, privilege and SoD policies plus baseline")]
-    Operator["Operator and installed scripts"] -->|TB3 workspace and format| Read["Read seven files and check policy hashes against baseline"]
+    Owners["Policy owners and baseline reviewer"] -->|TB2| POL[("Catalogue, role, privilege and SoD policies, requirements and baseline")]
+    Operator["Operator and installed scripts"] -->|TB3 workspace and format| Read["Read eight files and check policy hashes against baseline"]
     CSV --> Read
     POL --> Read
     Read --> Validate["Validate row counts, catalogue, policy structures and group references"]
-    Validate --> Compare["Reconcile once"]
+    Validate --> Coverage["Verify SoD requirements and pair coverage"]
+    Coverage --> Compare["Reconcile once"]
+    Coverage -.-> Fail
     Compare --> Snap[("Report-owned snapshot and source hashes")]
     Snap --> ExInput["Copy unresolved and directory-only records with privilege policy"]
     Snap --> SoDInput["Copy IDs and observed groups for all identities with SoD policy"]
@@ -60,7 +62,7 @@ flowchart TD
     Snap -->|Drift and reference evidence| Check["Validate findings and aggregate risk"]
     Exceptions -->|Evidence and privilege set| Check
     Conflicts -->|Hits and completion flag| Check
-    Check --> Verify["Recheck seven source hashes"]
+    Check --> Verify["Recheck eight source hashes"]
     Verify -->|Default| Return["Return report object"]
     Verify -->|Export requested| Stage["Stage JSON or CSV or both with checksums"]
     Stage -->|TB5 directory rename| Store[("Private run directory")]
@@ -96,7 +98,7 @@ Dotted paths represent detected failures. The exporter attempts to remove its pe
 
 | Stage | Behaviour visible in the implementation | Evidence to review |
 | --- | --- | --- |
-| Input gate | Strict UTF-8 decoding, path and link checks, positive baseline counts, four pinned policy hashes, exact CSV columns and logical field counts, unique employee IDs and unambiguous role keys. | [Importer](../../scripts/Import-IdentityData.ps1), [ingestion tests](../../tests/pester/integration/Import-IdentityData.Tests.ps1), [report tests](../../tests/pester/integration/New-IdentitySecurityReport.Tests.ps1) RPT-011 through RPT-014 |
+| Input gate | Strict UTF-8 decoding, path and link checks, positive baseline counts, five pinned policy hashes, exact CSV columns and logical field counts, unique employee IDs and unambiguous role keys. | [Importer](../../scripts/Import-IdentityData.ps1), [ingestion tests](../../tests/pester/integration/Import-IdentityData.Tests.ps1), [report tests](../../tests/pester/integration/New-IdentitySecurityReport.Tests.ps1) RPT-011 through RPT-014 |
 | Reconciliation | Trimmed, case-insensitive set comparison. Retains directory-only IDs. Invalid status, termination and unknown roles leave compliance undecided. | [Comparison](../../scripts/Compare-IdentityAccess.ps1), [reconciliation design](../architecture/identity-reconciliation.md) |
 | Detector inputs | The engine creates separate records and copies the nested arrays each detector needs. It keeps source fingerprints and compliance calculations under its control. | [Input contracts](../architecture/security-reporting.md#detector-inputs-and-ownership), [isolation tests](../../tests/pester/regression/DetectorIsolation.Tests.ps1) |
 | Detectors | [Exception detection](../../scripts/Find-IdentityExceptions.ps1) copies actual groups. [Conflict detection](../../scripts/Find-AccessConflicts.ps1) validates all rules, indexes both groups and checks actual memberships across identity states. | [Exception tests](../../tests/pester/integration/Find-IdentityExceptions.Tests.ps1), [conflict tests](../../tests/pester/integration/Find-AccessConflicts.Tests.ps1) including full-scan comparison SOD-T22 |
@@ -107,13 +109,13 @@ Dotted paths represent detected failures. The exporter attempts to remove its pe
 
 ## Policy coverage and verification approach
 
-The [FinanceManager mapping](../../data/role-mappings.json) expects both `SG-Finance-Managers` and `SG-Finance-Officers`. The [five configured rules](../../data/sod-rules.json) match **observed** groups. These synthetic examples follow directly from the [rule catalogue](../architecture/sod-rules.md) and assume exactly the two groups listed.
+The [FinanceManager mapping](../../data/role-mappings.json) expects both `SG-Finance-Managers` and `SG-Finance-Officers`. The [nine configured rules](../../data/sod-rules.json) match **observed** groups. These synthetic examples follow directly from the [rule catalogue](../architecture/sod-rules.md) and assume exactly the two groups listed.
 
 | Observed groups | Current SoD outcome | Review decision |
 | --- | --- | --- |
 | `SG-Finance-Managers` and `SG-Procurement-Officers` | SOD-004, Critical | Investigate the high-value approval conflict. |
-| `SG-Finance-Managers` and `SG-IT-Admins` | No matching pair | Confirm whether account administration must be separated from manager approval. |
-| `SG-Finance-Managers` and `SG-Auditors` | No matching pair | Confirm whether independent audit must be separated from manager approval. |
+| `SG-Finance-Managers` and `SG-IT-Admins` | SOD-006, Critical | Investigate high-value approval combined with administration. |
+| `SG-Finance-Managers` and `SG-Auditors` | SOD-007, Critical | Investigate high-value approval combined with audit. |
 
 These are policy walkthroughs. A separate drift finding may exist. Check effective permissions with the owners of the [access control matrix](../architecture/access-control-matrix.md) before approving new prohibitions. Static pairs cannot determine who created or approved a transaction.
 
@@ -184,9 +186,9 @@ Each scenario has one primary category. **Open** means a gap remains. **Mitigate
 | Threat scenario | A manager can combine high-value payment approval with account administration or audit authority without an officer-based SoD alert. |
 | Preconditions | Manager membership conveys payment authority and IT Admins or Auditors membership is present without Finance Officers. |
 | Business impact | An individual could control the accounts used to approve payments or review their own high-value transactions. |
-| Existing controls | SOD-004 covers procurement with managers. SOD-002 and SOD-005 require officers. Role drift can flag a missing group separately. |
-| Proposed mitigation | Have Finance and Audit decide both pairings explicitly. Add approved direct rules, severities and a reviewed baseline for prohibited duties. |
-| Verification | Exercise manager plus admin and manager plus auditor without officers. Require the approved outcomes for both, no pair hit for either group alone and unchanged SOD-004 behaviour. |
+| Existing controls | SOD-006 and SOD-007 directly cover managers with administrators and auditors. [Policy completeness](../architecture/sod-coverage-matrix.md) checks both prohibitions before reconciliation. SOD-004 still covers procurement. |
+| Proposed mitigation | Confirm the assumed permissions with business owners and protect the decisions and baseline independently. |
+| Verification | Exercise manager plus admin and manager plus auditor without officers. Require the approved outcomes for both, no pair hit for either group alone and unchanged SOD-004 behaviour. See [RPT-055 through RPT-064](../../tests/pester/regression/SoDReporting.Tests.ps1). |
 | Status | Open |
 
 ### THR-004

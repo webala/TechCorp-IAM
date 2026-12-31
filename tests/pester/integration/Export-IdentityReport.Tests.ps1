@@ -72,6 +72,7 @@ Describe 'Publishing reports under TestDrive' -Tag Integration {
     It 'RPT-021 neutralises formula cells without changing in-memory or JSON evidence' {
         Set-TestEmployees $f @((New-TestEmployee '=Test'))
         Set-TestMemberships $f @{'=Test'=@('Read','+Risk')}
+        Write-FixtureData $f sod-requirements.json (New-TestSoDRequirementsJson -Scope 1,2,3,4,5,8,16 -Prohibited @{'8,16'='High'})
         Set-TestConflictRules $f @((New-TestConflictRule '@Rule' @('+Risk','Read')))
         Set-TestReportBaseline $f 1 2
         $r = Invoke-TestReport $f Both

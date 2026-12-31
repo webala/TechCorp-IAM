@@ -6,7 +6,7 @@ The lab assumes business process owners identify incompatible duties, security r
 
 ## Rule catalogue
 
-The [access control matrix](access-control-matrix.md) describes the underlying responsibilities. The rationale below explains the risk behind each configured pair.
+The [SoD coverage matrix](sod-coverage-matrix.md) records decisions for all ten pairs, including the permitted Finance Officer and Finance Manager combination. The [access control matrix](access-control-matrix.md) describes the underlying responsibilities. The rationale below explains the risk behind each configured pair.
 
 | Rule ID | Group A | Group B | Severity | Risk |
 | --- | --- | --- | --- | --- |
@@ -15,6 +15,10 @@ The [access control matrix](access-control-matrix.md) describes the underlying r
 | `SOD-003` | `SG-Auditors` | `SG-IT-Admins` | Critical | An administrator could review their own system changes, compromising independent oversight. |
 | `SOD-004` | `SG-Procurement-Officers` | `SG-Finance-Managers` | Critical | The person initiating a purchase could also approve high-value payments. |
 | `SOD-005` | `SG-Auditors` | `SG-Finance-Officers` | High | An auditor could review payments they approved. |
+| `SOD-006` | `SG-Finance-Managers` | `SG-IT-Admins` | Critical | A high-value approver could alter the underlying access controls. |
+| `SOD-007` | `SG-Finance-Managers` | `SG-Auditors` | Critical | An auditor could review their own high-value approvals. |
+| `SOD-008` | `SG-Procurement-Officers` | `SG-Auditors` | High | A creator could conceal problems in their own order during review. |
+| `SOD-009` | `SG-Procurement-Officers` | `SG-IT-Admins` | Critical | An order creator could weaken infrastructure controls. |
 
 Severity comes directly from the rule. For example, `SOD-004` is Critical even though neither group is in the lab's [privileged group list](../../data/privileged-groups.json). That list serves [identity exception detection](identity-exceptions.md) separately.
 
@@ -61,10 +65,14 @@ flowchart TD
     Active -->|No| Fail
     Active -->|Yes| Unique{"Unique rule IDs and unordered pairs?"}
     Unique -->|No| Fail
-    Unique -->|Yes| Index["Index rules by group and evaluate memberships"]
+    Unique -->|Yes| Mode{"Full security report?"}
+    Mode -->|Yes| Complete{"All business decisions resolved and implemented?"}
+    Complete -->|No| Fail
+    Complete -->|Yes| Index["Index rules by group and evaluate memberships"]
+    Mode -->|Standalone detector| Index
 ```
 
-The [shared policy validators](../../scripts/GroupPolicy.ps1) check every rule. The report validates the entire policy before reconciliation. The [standalone detector](../../scripts/Find-AccessConflicts.ps1) applies the same checks before evaluating memberships for conflicts. A missing file, invalid JSON, a trailing comma or a single invalid rule stops the run. Treat an error as a failed assessment, even if the report contains zero rows.
+The [shared policy validators](../../scripts/GroupPolicy.ps1) check every rule. The report also checks business completeness before reconciliation. The [standalone detector](../../scripts/Find-AccessConflicts.ps1) validates configured rules and their references. Run the [completeness validator](../../scripts/Test-SoDPolicyCompleteness.ps1) separately to detect missing rules. A missing file, invalid JSON, a trailing comma or a single invalid rule stops the run. Treat an error as a failed assessment, even if the report contains zero rows.
 
 [Security reporting](security-reporting.md) applies the same allowlist when indexing the captured rules. The [regression tests](../../tests/pester/regression/SoDProperties.Tests.ps1) check that even a matching baseline cannot authorise an unsupported property. Ask the policy owner to confirm the intended control before correcting the rule and reviewing the baseline.
 
@@ -75,7 +83,7 @@ The validator trims surrounding whitespace from IDs, group names and severity va
 1. Confirm the two duties and their current group names with the process and directory owners. Unknown names stop validation. A valid name for the wrong group can still hide a conflict.
 2. Propose the change on a branch. Document the business risk, severity decision and expected impact. Retain stable rule IDs so reviewers can trace historical findings.
 3. Check the [detector tests](../../tests/Find-AccessConflicts.Tests.ps1) and run the detector against the proposed policy with synthetic data. The tests use their own fixtures. For each changed pair, check that either group alone produces no match for that rule and both together produce exactly one.
-4. Review added and disappeared findings with the policy owners before approving the pull request. A valid policy can still omit a critical rule. Restrict who can edit the file and review removals and severity reductions carefully.
+4. Review added and disappeared findings with the policy owners before approving the pull request. Review the requirements independently of the implementation so that an omission in both files is caught. Restrict who can edit the file and review removals and severity reductions carefully.
 
 The current synthetic snapshot produces `SOD-001` for `EMP001` and `SOD-002` for `EMP006`. Each finding requires investigation. Confirm the grants and seek access owner approval before changing entitlements. The detector performs no remediation.
 

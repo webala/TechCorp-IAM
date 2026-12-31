@@ -90,7 +90,7 @@ if ($Snapshot.PSObject.Properties['SourceSha256']) {
 '@
         }
         $r = & $run
-        $r.Metadata.SourceSha256.Count | Should-Be 7
+        $r.Metadata.SourceSha256.Count | Should-Be 8
         foreach ($file in $r.Metadata.DataSources) {
             $hash = (Get-FileHash -LiteralPath (Get-FixtureDataPath $f $file) -Algorithm SHA256).Hash
             $r.Metadata.SourceSha256[$file] | Should-Be $hash

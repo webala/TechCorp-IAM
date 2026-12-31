@@ -35,7 +35,7 @@ if (![Path]::IsPathFullyQualified($ProjectRoot) -or ![Directory]::Exists($Projec
     throw 'Expected an absolute project directory without a link.'
 }
 $dataPath = Join-Path $ProjectRoot 'data'
-$policies = 'role-mappings.json','privileged-groups.json','sod-rules.json','group-catalog.json'
+$policies = 'role-mappings.json','privileged-groups.json','sod-rules.json','group-catalog.json','sod-requirements.json'
 $files = @('report-baseline.json','employees.csv','memberships.csv') + $policies
 $levels = [string[]]@('Critical','High','Medium','Low','Informational')
 $comparer = [StringComparer]::OrdinalIgnoreCase
@@ -85,6 +85,53 @@ function Assert-UnknownMemberships {
     }
 }
 
+function Get-VerifiedSoDCoverage {
+    param($Coverage)
+
+    # Derive the expected success contract before handing the isolated projection to the validator.
+    # Decisions are unique and scoped. A full count therefore covers every unordered pair.
+    $size = $Coverage.Scope.Count
+    $pairs = [int]([long]$size * ($size - 1) / 2)
+    $aligned = $Coverage.Decisions.Count -eq $pairs
+    $required = 0
+    foreach ($entry in $Coverage.Decisions.GetEnumerator()) {
+        if ($entry.Value.Decision -eq 'Permitted') { continue }
+        $required++
+        $rule = $null
+        if ($entry.Value.Decision -ne 'Prohibited' -or
+            !$Coverage.Rules.TryGetValue($entry.Key,[ref]$rule) -or
+            $rule.Severity -cne $entry.Value.Severity) { $aligned = $false }
+    }
+    $expected = [ordered]@{
+        ScopeCount=$size; PairCount=$pairs; DecisionCount=$pairs
+        RequiredRuleCount=$required; RuleCount=$required; FindingCount=0
+    }
+    $ruleCount = $Coverage.Rules.Count
+    $results = @(& (Join-Path $PSScriptRoot 'Test-SoDPolicyCompleteness.ps1') -Snapshot $Coverage)
+    if (!$aligned -or $ruleCount -ne $required -or $results.Count -ne 1) {
+        throw 'Incomplete SoD assessment.'
+    }
+    $result = $results[0]
+    # Only the documented scalar counts, verdict and findings array are valid evidence.
+    $properties = @($result.PSObject.Properties)
+    if ($properties.Count -ne ($expected.Count + 2)) { throw 'Unexpected coverage fields.' }
+    foreach ($property in $properties) {
+        if ($property.MemberType -ne 'NoteProperty' -or
+            (!$expected.Contains($property.Name) -and $property.Name -notin 'IsComplete','Findings')) {
+            throw 'Unexpected coverage field.'
+        }
+    }
+    if ($result.IsComplete -isnot [bool] -or !$result.IsComplete -or
+        $result.Findings -isnot [array] -or $result.Findings.Count) { throw 'Invalid SoD coverage verdict.' }
+    foreach ($key in $expected.Keys) {
+        if ($result.$key -isnot [int] -or $result.$key -ne $expected[$key]) {
+            throw 'Inconsistent SoD coverage counts.'
+        }
+    }
+    $expected.IsComplete = $true
+    [pscustomobject]$expected
+}
+
 function Read-ReportSnapshot {
     if ([File]::GetAttributes($dataPath) -band [FileAttributes]::ReparsePoint) { throw 'Linked data directory.' }
     $text = @{}
@@ -112,6 +159,7 @@ function Read-ReportSnapshot {
     $counts = @{ EmployeeCount = $baseline.EmployeeCount; MembershipCount = $baseline.MembershipCount }
     $data = & (Join-Path $PSScriptRoot 'Import-IdentityData.ps1') -SourceText $text `
         -ReportCounts $counts -AllowEmptyRoleGroups
+    $coverage = Get-VerifiedSoDCoverage $data.CoverageInput
     $approvedRules = [Dictionary[string,object]]::new($comparer)
     foreach ($rule in $data.ConflictRules) { $approvedRules.Add($rule.RuleId, $rule) }
 
@@ -151,6 +199,7 @@ function Read-ReportSnapshot {
         PrivilegedPolicy = $text['privileged-groups.json']
         ConflictPolicy = $text['sod-rules.json']
         SourceSha256 = $hashes
+        SoDCompleteness = $coverage
     }
 }
 
@@ -442,6 +491,7 @@ try {
             ControlsExecuted = @('AccessDrift','IdentityException','SeparationOfDuties')
             DataSources = $files
             SourceSha256 = $snapshot.SourceSha256
+            SoDCompleteness = $snapshot.SoDCompleteness
         }
         Summary = $summary
         Findings = $findings

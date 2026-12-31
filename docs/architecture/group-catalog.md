@@ -51,7 +51,7 @@ See the [importer tests](../../tests/pester/integration/Import-GroupCatalog.Test
 
 ## Policy group references
 
-[GroupPolicy.ps1](../../scripts/GroupPolicy.ps1) builds a read-only index of display names and lifecycle states from the validated catalogue. [Role mappings](identity-reconciliation.md), [SoD pairs](sod-rules.md) and [privileged groups](identity-exceptions.md) use display names. The lookup trims outer whitespace, compares names with `OrdinalIgnoreCase` and preserves policy spelling. It never falls back to a group ID.
+[GroupPolicy.ps1](../../scripts/GroupPolicy.ps1) builds a read-only index of display names and lifecycle states from the validated catalogue. [Role mappings](identity-reconciliation.md), [SoD pairs](sod-rules.md) and [privileged groups](identity-exceptions.md) use display names. The lookup trims outer whitespace, compares names with `OrdinalIgnoreCase` and preserves policy spelling. It never falls back to a group ID. The [SoD business requirements](sod-coverage-matrix.md) use explicit catalogue IDs. The report uses the same captured catalogue to translate rule display names to those IDs.
 
 ```mermaid
 flowchart TD
@@ -65,7 +65,7 @@ flowchart TD
     A -->|Yes| Use["Evaluate observed access"]
 ```
 
-For example, `SG-IT-Admins` is active. `SG-Legacy-Finance` fails policy validation because it is retired. An active group can have zero members. The [policy reference tests](../../tests/pester/integration/PolicyGroupReferences.Tests.ps1) verify that the first grant of `SG-Finance-Directors` triggers a synthetic conflict when paired with `SG-Finance-Officers`. A name absent from the catalogue stops policy validation. In directory data, [reconciliation](identity-reconciliation.md#unknown-observed-groups) retains that grant in both `ActualGroups` and `UnknownObservedGroups`. A retired name stays in `ActualGroups` as a known, unapproved grant.
+For example, `SG-IT-Admins` is active. `SG-Legacy-Finance` fails policy validation because it is retired. An active group can have zero members. The [policy reference tests](../../tests/pester/integration/PolicyGroupReferences.Tests.ps1) explicitly expand the test scope beyond the five operational groups and verify that the first grant of `SG-Finance-Directors` triggers a synthetic conflict when paired with `SG-Finance-Officers`. A name absent from the catalogue stops policy validation. In directory data, [reconciliation](identity-reconciliation.md#unknown-observed-groups) retains that grant in both `ActualGroups` and `UnknownObservedGroups`. A retired name stays in `ActualGroups` as a known, unapproved grant.
 
 ## Security and analyst decisions
 

@@ -12,7 +12,7 @@ Describe 'Security report' -Tag Integration {
         $r = Invoke-TestReport $f
         $r.Metadata.ExecutionStatus | Should-Be 'Success'
         $r.Metadata.ControlsExecuted.Count | Should-Be 3
-        $r.Metadata.SourceSha256.Count | Should-Be 7
+        $r.Metadata.SourceSha256.Count | Should-Be 8
         $r.Metadata.SchemaVersion | Should-Be '1.0.0'
         $r.Metadata.GeneratedAtUtc | Should-MatchString 'Z$'
         @(Get-ChildItem -LiteralPath $f.Reports -Force).Count | Should-Be 0
@@ -51,6 +51,7 @@ Describe 'Security report' -Tag Integration {
             New-TestConflictRule 'B-SOD_VIOLATION-C' @('Admin','Pay')
             New-TestConflictRule 'C' @('Read','Pay')
         )
+        Write-FixtureData $f sod-requirements.json (New-TestSoDRequirementsJson -Scope 1,2,3,4,5,8,11,12 -Prohibited @{'11,12'='High'; '8,11'='High'})
         Set-TestReportBaseline $f 2 4
         $sod = @((Invoke-TestReport $f).Findings | Where-Object Category -eq SeparationOfDuties)
         $sod.Count | Should-Be 2
@@ -65,6 +66,7 @@ Describe 'Security report' -Tag Integration {
             New-TestConflictRule SOD-001 @('Admin','Pay') Critical
             New-TestConflictRule SOD-002 @('Read','Pay') Low
         )
+        Write-FixtureData $f sod-requirements.json (New-TestSoDRequirementsJson -Scope 8,9,10,11,12 -Prohibited @{'11,12'='Critical'; '8,11'='Low'})
         Set-TestReportBaseline $f 1 4
         $r = Invoke-TestReport $f
         $r.Findings.Count | Should-Be 4
@@ -94,6 +96,7 @@ Describe 'Security report' -Tag Integration {
         Set-TestMemberships $f @{E1=@('Admin','Pay');E2=@('Read','Pay')}
         Set-TestConflictRules $f @((New-TestConflictRule A @('Read','Pay') Low))
         Set-TestPrivilegedGroups $f @('Admin')
+        Write-FixtureData $f sod-requirements.json (New-TestSoDRequirementsJson -Scope 8,11,12 -Prohibited @{'8,11'='Low'})
         Set-TestReportBaseline $f 2 4
         $r = Invoke-TestReport $f
         $r.Summary.CompliantEmployees | Should-Be 1
@@ -163,7 +166,7 @@ Describe 'Security report' -Tag Integration {
     }
     It 'ROOT-001 loads code only from the installation and leaves fixture data untouched' {
         $before = Get-ChildItem -LiteralPath $f.Data -File | Get-FileHash
-        foreach ($name in 'Import-GroupCatalog','GroupPolicy','Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions','Find-AccessConflicts','Export-IdentityReport') {
+        foreach ($name in 'Import-GroupCatalog','GroupPolicy','SoDRequirements','Test-SoDPolicyCompleteness','Import-IdentityData','Compare-IdentityAccess','Find-IdentityExceptions','Find-AccessConflicts','Export-IdentityReport') {
             Set-Content -LiteralPath "$($f.Scripts)/$name.ps1" -Value 'throw "Unexpected code source"'
         }
         $r = Invoke-TestReport $f Both

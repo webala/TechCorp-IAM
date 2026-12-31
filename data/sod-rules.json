@@ -48,5 +48,45 @@
     ],
     "Severity": "High",
     "Description": "An employee must not hold both auditing and payment approval privileges."
+  },
+  {
+    "RuleId": "SOD-006",
+    "Name": "High-value payment approval and IT administration conflict",
+    "ConflictingGroups": [
+      "SG-Finance-Managers",
+      "SG-IT-Admins"
+    ],
+    "Severity": "Critical",
+    "Description": "A high-value approver could also control the underlying environment and access assignments."
+  },
+  {
+    "RuleId": "SOD-007",
+    "Name": "High-value payment approval and audit conflict",
+    "ConflictingGroups": [
+      "SG-Finance-Managers",
+      "SG-Auditors"
+    ],
+    "Severity": "Critical",
+    "Description": "A manager could suppress independent review of their own high-value approvals."
+  },
+  {
+    "RuleId": "SOD-008",
+    "Name": "Procurement and independent audit conflict",
+    "ConflictingGroups": [
+      "SG-Procurement-Officers",
+      "SG-Auditors"
+    ],
+    "Severity": "High",
+    "Description": "A creator could review their own purchase evidence and omit exceptions."
+  },
+  {
+    "RuleId": "SOD-009",
+    "Name": "Procurement and IT administration conflict",
+    "ConflictingGroups": [
+      "SG-Procurement-Officers",
+      "SG-IT-Admins"
+    ],
+    "Severity": "Critical",
+    "Description": "An order creator could alter the system controls governing that order."
   }
 ]

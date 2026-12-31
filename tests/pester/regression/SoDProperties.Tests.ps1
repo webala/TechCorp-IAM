@@ -10,6 +10,7 @@ Describe 'SoD rule property allowlist' -Tag Regression,SecurityRegression {
     BeforeEach { $f = New-IdentityTestFixture }
 
     It 'accepts exactly the five documented fields with case-insensitive names' {
+        Write-FixtureData $f sod-requirements.json (New-TestSoDRequirementsJson -Scope 1,2,3,4,5,8 -Prohibited @{'1,2'='High'; '2,5'='Critical'})
         Write-FixtureData $f sod-rules.json "[$first,$second]"
         Set-TestReportBaseline $f 8 9
         $hits = @(& $detector -Snapshot (Get-TestSnapshot $f))

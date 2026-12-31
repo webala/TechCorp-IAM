@@ -95,7 +95,8 @@ if ($forReport -and ($employees.Count -ne $ReportCounts.EmployeeCount -or
     throw 'Source row counts differ from the baseline.'
 }
 
-$groupIndex = Get-PolicyGroupIndex -SourceText $SourceText
+$catalogue = $null
+$groupIndex = Get-PolicyGroupIndex -SourceText $SourceText -Catalogue ([ref]$catalogue)
 $json = if ($null -ne $SourceText) { $SourceText['role-mappings.json'] }
         else { Read-StandalonePolicy 'role-mappings.json' }
 
@@ -115,6 +116,9 @@ $result = [ordered]@{
     GroupIndex   = $groupIndex
 }
 if ($forReport) {
+    . (Join-Path $PSScriptRoot 'SoDRequirements.ps1')
+    $result.CoverageInput = New-SoDCoverageInput -Json $SourceText['sod-requirements.json'] `
+        -Catalogue $catalogue -RoleMappings $roleMappings -Rules $references.ConflictRules
     $result.PrivilegedGroups = $references.PrivilegedGroups
     $result.ConflictRules = $references.ConflictRules
 }

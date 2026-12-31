@@ -153,20 +153,20 @@ The first ten entries retain the supplied IDs. RISK-011 through RISK-016 are add
 | --- | --- |
 | Risk ID | RISK-003 |
 | Threat ID | [THR-003](threat-model.md#thr-003) |
-| Risk description | Manager access can coincide with administration or auditing without triggering an officer-based conflict. |
+| Risk description | An omitted or incorrectly approved manager prohibition could hide a combination with administration or audit when the officer grant is absent. |
 | Affected asset | A2 · Financial duty separation |
 | Likelihood | 3 · Possible |
 | Impact | 5 · Severe |
 | Inherent risk | 3 × 5 = 15 High |
-| Existing controls | SOD-004 covers procurement with managers. SOD-002 and SOD-005 require officers. Role drift can flag a missing group separately. |
+| Existing controls | SOD-006 and SOD-007 directly cover managers with administrators and auditors. [Policy completeness](../architecture/sod-coverage-matrix.md) checks both prohibitions before reconciliation. SOD-004 still covers procurement. |
 | Current residual risk | 3 × 5 = 15 High |
-| Proposed treatment | Mitigate · Obtain explicit business decisions, encode prohibited pairs and review the baseline. |
+| Proposed treatment | Mitigate · Confirm the assumed capabilities and the implemented decisions with Finance, IT Operations and Internal Audit. Review the baseline independently. |
 | Target residual risk | 1 × 5 = 5 Moderate |
 | Risk owner | Finance process owner |
 | Verification | Finance and Audit approve both decisions. Manager-only pair tests and procurement regression agree. |
 | Status | Open |
 
-**Score rationale** · The role normally expects both groups. Actual grants can diverge and high-value approvals increase the stakes.
+**Score rationale** · Direct rules and [manager regressions](../../tests/pester/regression/SoDReporting.Tests.ps1) now cover grants without Finance Officers. The recorded score awaits owner review of the lab assumptions and residual exposure.
 
 ### RISK-004
 

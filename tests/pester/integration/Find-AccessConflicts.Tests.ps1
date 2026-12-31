@@ -31,7 +31,7 @@ Describe 'Separation of duties' -Tag Integration {
     It 'SOD-T03 emits one ordered finding per complete pair for an identity' {
         Set-TestMemberships $f @{EMP001=@($admin,$buy,$finance)}
         $hits = @(& $implementation -Snapshot (Get-TestSnapshot $f))
-        $hits.RuleId | Should-BeCollection @('SOD-001','SOD-002')
+        $hits.RuleId | Should-BeCollection @('SOD-001','SOD-002','SOD-009')
         $hits[0].ConflictingGroups | Should-BeCollection @($buy,$finance)
         $hits[1].ConflictingGroups | Should-BeCollection @($finance,$admin)
     }

@@ -90,6 +90,7 @@ Describe 'Policy group references' -Tag Integration,SecurityRegression {
     }
 
     It 'POL-T12 accepts padded active names across policies and keeps unrecognised directory evidence' {
+        Write-FixtureData $f sod-requirements.json (New-TestSoDRequirementsJson -Scope 8,12 -Prohibited @{'8,12'='High'})
         Set-TestRoleMappings $f @{FinanceOfficer=@(' rEAd ')}
         Set-TestPrivilegedGroups $f @(' aDMin ')
         Set-TestConflictRules $f @((New-TestConflictRule R1 @(' reAD ',' admin ')))
@@ -110,6 +111,8 @@ Describe 'Policy group references' -Tag Integration,SecurityRegression {
     }
 
     It 'POL-T08 accepts a group without members and detects the first grant' {
+        # Explicitly expand this fixture's business scope for the new pairing.
+        Write-FixtureData $f sod-requirements.json (New-TestSoDRequirementsJson -Scope 1,2,3,4,5,6,8 -Prohibited @{'2,6'='High'})
         $directors = 'SG-Finance-Directors'
         Set-TestPrivilegedGroups $f @($directors)
         Set-TestConflictRules $f @((New-TestConflictRule R1 @('SG-Finance-Officers',$directors)))

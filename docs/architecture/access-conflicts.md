@@ -13,7 +13,7 @@ The detector reports one `SOD_VIOLATION` per identity and violated rule. It runs
 | [Directory memberships](../../data/memberships.csv) | Directory administrators | Supplies observed groups for each employee ID. Both groups must appear for the same ID. |
 | [HR records](../../data/employees.csv) and [role mappings](../../data/role-mappings.json) | HR and business role owners | Required by the [reconciliation engine](identity-reconciliation.md). Expected groups alone cannot trigger a violation. |
 
-In a standalone run, the detector calls [Compare-IdentityAccess.ps1](../../scripts/Compare-IdentityAccess.ps1) once. During [security reporting](security-reporting.md#detector-inputs-and-ownership), `-Snapshot` supplies the SoD policy, the read-only `GroupIndex` and each identity's ID and copied membership array. The detector skips the comparison call. Both paths check `ActualGroups` for compliant and non-compliant employees, unknown roles, invalid statuses, terminated employees and directory-only identities. A skipped role comparison still supplies evidence for SoD detection.
+The report checks [business coverage](sod-coverage-matrix.md) before reconciliation. In a standalone run, the detector checks only the configured rules against access. It calls [Compare-IdentityAccess.ps1](../../scripts/Compare-IdentityAccess.ps1) once. During [security reporting](security-reporting.md#detector-inputs-and-ownership), `-Snapshot` supplies the SoD policy, the read-only `GroupIndex` and each identity's ID and copied membership array. The detector skips the comparison call. Both paths check `ActualGroups` for compliant and non-compliant employees, unknown roles, invalid statuses, terminated employees and directory-only identities. A skipped role comparison still supplies evidence for SoD detection.
 
 ## How the detector evaluates a policy in a standalone run
 
@@ -40,7 +40,7 @@ A missing, malformed or invalid policy stops the run before any findings are emi
 2. **Select candidates.** For each identity with at least two groups, merge the matching lists into a `HashSet[int]`. A rule reached through both groups enters the set once.
 3. **Verify both groups.** Check each candidate against a `HashSet[string]` of actual memberships. Sort only the matched positions to preserve policy order within that identity.
 
-For example, EMP001 holds procurement and finance officer access. The procurement group points to SOD-001 and SOD-004. The finance group points to SOD-001, SOD-002 and SOD-005. The detector checks four distinct candidates. Only SOD-001 has both groups present, so it produces one finding.
+For example, EMP001 holds procurement and finance officer access. The procurement group points to SOD-001, SOD-004, SOD-008 and SOD-009. The finance group points to SOD-001, SOD-002 and SOD-005. The detector checks six distinct candidates. Only SOD-001 has both groups present, so it produces one finding.
 
 The index uses space proportional to the number of rules. It saves work when an identity touches a small fraction of the policy. If groups appear in nearly every rule, the detector can still evaluate the entire policy and incur extra indexing overhead.
 

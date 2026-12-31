@@ -154,7 +154,7 @@ The [isolation suite](../../tests/pester/regression/DetectorIsolation.Tests.ps1)
 | RPT-033 | Replace a nested membership of `EMP004` in the conflict input after detection. | Retain `SG-IT-Admins` and the Critical exception. |
 | RPT-034 | Edit the exception input after classification and inspect the conflict input. | The second detector sees the original grant. All nine findings remain, including two conflicts. |
 | RPT-035 | Substitute administrator access for the directory-only finance grant of `EMP009` before classification. | Reject the incorrect orphan evidence. |
-| RPT-036 | Attempt to replace a source fingerprint in either detector if the map is present. | All seven report fingerprints match the original fixture files. |
+| RPT-036 | Attempt to replace a source fingerprint in either detector if the map is present. | All eight report fingerprints match the original fixture files. |
 | RPT-037 | Run both normal detectors. | Match all nine expected finding IDs. |
 | RPT-038 | Count completed comparisons during a combined JSON and CSV export. | Exactly one reconciliation completes and all nine findings remain. |
 | RPT-039 | Inspect both [input contracts](../architecture/security-reporting.md#detector-inputs-and-ownership). | Match the exact allowed fields, two unresolved employees for exceptions, eight employees for conflicts and one directory-only identity for each. |
@@ -164,6 +164,19 @@ Before the change, the first regression run with RPT-031 through RPT-038 had 26 
 Adding RPT-039 before implementation brought the result to 26 passes and seven failures. After isolating the inputs, all 33 security regressions passed under PowerShell 7.6.6 and Pester 6.3.0. The full suite passed all 193 tests with no failures, skips or unexecuted cases and exit code 0. The coverage figures below belong to earlier revisions.
 
 A separate in-memory check of the projection helpers used 10,000 synthetic employees, 30,000 observed memberships, 1,000 unresolved records and one directory-only ID. Changes to projected identity, reason and membership data left the reference intact. This check exercised isolation at that size. It did not measure peak memory or end-to-end report throughput.
+
+### SoD business decisions and completeness
+
+RPT-051 through RPT-054 remain reserved. The [coverage matrix](../architecture/sod-coverage-matrix.md) maps ten decisions to nine rules. The synthetic default fixture also has a Reader role, so its six groups require fifteen decisions. [Synthetic requirements](../../tests/helpers/TestGroupCatalog.ps1) are specified independently of the rule file. Updating a fixture hash never generates or revises a decision. A separate read-only contract test uses the checked-in lab policy files with ten synthetic pair assignments and five singletons. It checks the exact rule IDs and severities without reading HR or directory exports.
+
+| Tests | Verification |
+| --- | --- |
+| [REQ-T01–T16](../../tests/pester/integration/SoDPolicyCompleteness.Tests.ps1) | Check the schema, decoded keys, decision IDs and unordered pairs, active group references, rationale, owner, severity and scope of all mapped roles. |
+| [COV-T01–T12](../../tests/pester/integration/SoDPolicyCompleteness.Tests.ps1) | Check all six discrepancy types, both severity directions, order independence, unassigned groups and simultaneous errors. |
+| [RPT-055–064](../../tests/pester/regression/SoDReporting.Tests.ps1) | Verify exact manager conflicts across eligibility states, including overlapping grants and missing officer access. DEC-003 and DEC-004 cover the additional procurement restrictions. |
+| [RPT-065–074](../../tests/pester/regression/SoDReporting.Tests.ps1) | Block unsafe publication after rule changes, pending decisions, altered or missing requirements, and absent or contradictory validator evidence. Preserve nine findings and verified metadata for a complete assessment. |
+
+The [order tests](../../tests/pester/regression/ReportPolicyOrder.Tests.ps1) require one completeness call before reconciliation. A missing prohibition stops the run there. When a fixture replaces requirements on disk during catalogue import, the report validates the captured decisions and both detectors run. The final source hash check prevents publication.
 
 ## Automation and evidence
 

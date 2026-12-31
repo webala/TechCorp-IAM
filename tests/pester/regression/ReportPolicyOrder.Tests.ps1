@@ -9,7 +9,7 @@ Describe 'Report validation order' -Tag SecurityRegression,Integration {
         $run = Join-Path $f.Scripts 'New-IdentitySecurityReport.ps1'
         $trace = Join-Path $f.Root 'calls.txt'
         # Record entry, even when a script throws or finds no matching identities.
-        foreach ($name in 'Import-GroupCatalog','Compare-IdentityAccess','Find-IdentityExceptions','Find-AccessConflicts') {
+        foreach ($name in 'Import-GroupCatalog','Test-SoDPolicyCompleteness','Compare-IdentityAccess','Find-IdentityExceptions','Find-AccessConflicts') {
             $path = Join-Path $f.Scripts "$name.ps1"
             $body = Get-Content -LiteralPath $path -Raw
             $start = '$ErrorActionPreference = ''Stop'''
@@ -26,7 +26,23 @@ Describe 'Report validation order' -Tag SecurityRegression,Integration {
         (Get-FileHash -LiteralPath $baseline).Hash | Should-Be $before
         $report.Summary.TotalFindings | Should-Be 9
         @(Get-Content -LiteralPath $trace) | Should-BeCollection @(
-            'Import-GroupCatalog.ps1','Compare-IdentityAccess.ps1','Find-IdentityExceptions.ps1','Find-AccessConflicts.ps1'
+            'Import-GroupCatalog.ps1','Test-SoDPolicyCompleteness.ps1','Compare-IdentityAccess.ps1','Find-IdentityExceptions.ps1','Find-AccessConflicts.ps1'
+        )
+    }
+
+    It 'RPT-065 stops after completeness and before reconciliation when a required pair is absent' {
+        $rules = (Get-TestSourceText $f)['sod-rules.json'] | ConvertFrom-Json
+        Set-TestConflictRules $f @($rules | Where-Object RuleId -ne 'SOD-006')
+        Set-TestReportBaseline $f 8 9
+        Assert-ReportRejected $f -Copied -Stage 'source validation*'
+        @(Get-Content -LiteralPath $trace) | Should-BeCollection @('Import-GroupCatalog.ps1','Test-SoDPolicyCompleteness.ps1')
+    }
+
+    It 'RPT-070 uses captured requirements even when the on-disk copy becomes invalid during catalogue import' {
+        Add-Content -LiteralPath "$($f.Scripts)/Import-GroupCatalog.ps1" -Value 'Set-Content -LiteralPath "$PSScriptRoot/../data/sod-requirements.json" -Value "{"'
+        Assert-ReportRejected $f -Copied -Stage 'snapshot consistency checks'
+        @(Get-Content -LiteralPath $trace) | Should-BeCollection @(
+            'Import-GroupCatalog.ps1','Test-SoDPolicyCompleteness.ps1','Compare-IdentityAccess.ps1','Find-IdentityExceptions.ps1','Find-AccessConflicts.ps1'
         )
     }
 
